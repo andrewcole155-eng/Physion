@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+*.tar.gz
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/archives/
+!data/exports/
+!data/exports/physion_gnn_baseline.pth

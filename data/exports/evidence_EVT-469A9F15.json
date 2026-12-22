@@ -1,0 +1,45 @@
+{
+  "event_id": "EVT-469A9F15",
+  "timestamp": "2026-10-04T12:31:38.399986+00:00",
+  "risk_assessment": {
+    "score": 60,
+    "classification": "MODERATE",
+    "suspected_source": "Fault near OW-03-RES-NODE",
+    "propagation_paths": [
+      "OW-03-RES-NODE \u2192 LAYER-RES",
+      "OW-03-RES-NODE \u2192 F-01",
+      "OW-03-RES-NODE \u2192 LAYER-RES \u2192 INJ-01-RES-NODE",
+      "OW-03-RES-NODE \u2192 LAYER-RES \u2192 OW-01-RES-NODE",
+      "OW-03-RES-NODE \u2192 LAYER-RES \u2192 OW-04-RES-NODE",
+      "OW-03-RES-NODE \u2192 LAYER-RES \u2192 OW-02-RES-NODE"
+    ],
+    "active_anomalies": [
+      {
+        "node_id": "OW-03-RES-NODE",
+        "timestamp": "2026-10-04T12:31:38.149445",
+        "signals": [
+          {
+            "type": "PRESSURE_DROP",
+            "value": 14.93,
+            "threshold": 3.0
+          },
+          {
+            "type": "SEISMIC_SPIKE",
+            "value": 17.55,
+            "threshold": 5.0
+          }
+        ],
+        "severity": 2
+      }
+    ]
+  },
+  "telemetry_window_summary": {
+    "records_analyzed": 30
+  },
+  "audit_info": {
+    "app_version": "0.1.0-MVP",
+    "simulation_version": "1.0",
+    "model_version": "baseline-deterministic-1.0",
+    "environment": "development"
+  }
+}

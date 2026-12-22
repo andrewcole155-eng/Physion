@@ -1,0 +1,26 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    TZ=Australia/Brisbane
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential curl sqlite3 tzdata \
+    && rm -rf /var/lib/apt/lists/*
+
+# 1. Install CPU-only PyTorch & PyTorch Geometric first (avoids 8GB NVIDIA CUDA wheels on Linux)
+RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu && \
+    pip install --no-cache-dir torch-geometric
+
+# 2. Install remaining Physion runtime & Parquet archiver dependencies
+RUN pip install --no-cache-dir \
+    fastapi uvicorn pydantic pydantic-settings sqlalchemy psycopg2-binary \
+    pandas numpy scipy pyarrow plotly streamlit \
+    paho-mqtt httpx python-jose neo4j pika
+
+COPY app ./app
+COPY scripts ./scripts
+
+RUN mkdir -p /app/data/exports /app/data/archives

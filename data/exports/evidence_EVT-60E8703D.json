@@ -1,0 +1,32 @@
+{
+  "event_id": "EVT-60E8703D",
+  "timestamp": "2026-12-21T14:07:08.084971+00:00",
+  "risk_assessment": {
+    "score": 80,
+    "classification": "HIGH",
+    "suspected_source": "Fault F-01",
+    "active_anomalies": [
+      {
+        "node_id": "OW-03-RES-NODE",
+        "severity": 2,
+        "signals": [
+          {
+            "type": "PRESSURE_DROP"
+          },
+          {
+            "type": "SEISMIC_SPIKE"
+          }
+        ]
+      }
+    ]
+  },
+  "telemetry_window_summary": {
+    "records_analyzed": 30
+  },
+  "audit_info": {
+    "app_version": "0.1.0-MVP",
+    "simulation_version": "1.0",
+    "model_version": "baseline-deterministic-1.0",
+    "environment": "development"
+  }
+}

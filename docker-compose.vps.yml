@@ -1,0 +1,38 @@
+services:
+  physion_poller:
+    build:
+      context: .
+      dockerfile: Dockerfile.vps
+    container_name: physion_poller
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - TZ=Australia/Brisbane
+    volumes:
+      - ./data:/app/data
+    command: ["python", "scripts/run_librelinkup_poller.py", "--interval", "60"]
+
+  physion_dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile.vps
+    container_name: physion_dashboard
+    restart: unless-stopped
+    depends_on:
+      - physion_poller
+    env_file:
+      - .env
+    environment:
+      - TZ=Australia/Brisbane
+    volumes:
+      - ./data:/app/data
+    ports:
+      - "127.0.0.1:8502:8501"
+    command:
+      [
+        "streamlit", "run", "app/dashboard/dashboard.py",
+        "--server.port=8501",
+        "--server.address=0.0.0.0",
+        "--server.headless=true"
+      ]
