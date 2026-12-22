@@ -1,6 +1,8 @@
 # app/ml/physion_gnn.py
 """
 Sequence-Level CPU Spatio-Temporal Graph Neural Network (PhysionSTGNN v3.0 — 8-Node 3-Insulin + Fitbit).
+Pure-PyTorch GCNConv implementation: 100% state_dict compatible with PyTorch Geometric GCNConv
+checkpoints (`lin.weight`, `bias`) while removing the heavy `torch-geometric` runtime dependency.
 Input tensor shape: [T=30, N=8, F=5] on a strict 1-minute causal grid.
 """
 from typing import Dict, List, Optional, Tuple
@@ -8,7 +10,6 @@ from typing import Dict, List, Optional, Tuple
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch_geometric.nn import GCNConv
 
 from app.graph.physiology_topology import PHYSION_NODE_ORDER
 
@@ -37,6 +38,100 @@ NODE_HOMEOSTATIC_REF: Dict[str, Tuple[str, float, float]] = {
     "NODE-07": ("heart_rate_bpm", 62.0, 15.0),
     "NODE-08": ("cortisol_stress_index", 0.25, 0.22),
 }
+
+
+class GCNConv(nn.Module):
+    """
+    Pure-PyTorch Kipf & Welling Graph Convolutional Layer matching PyTorch Geometric's
+    `torch_geometric.nn.GCNConv` forward pass (`edge_index` convention: source -> target)
+    and exact `state_dict` parameter keys (`lin.weight`, `bias`).
+    """
+
+    def __init__(
+        self,
+        in_channels: int,
+        out_channels: int,
+        improved: bool = False,
+        add_self_loops: bool = True,
+        normalize: bool = True,
+        bias: bool = True,
+    ):
+        super().__init__()
+        self.in_channels = in_channels
+        self.out_channels = out_channels
+        self.improved = improved
+        self.add_self_loops = add_self_loops
+        self.normalize = normalize
+
+        # Matches PyG's `self.lin = Linear(in_channels, out_channels, bias=False)` -> `lin.weight`
+        self.lin = nn.Linear(in_channels, out_channels, bias=False)
+        if bias:
+            self.bias = nn.Parameter(torch.empty(out_channels))
+        else:
+            self.register_parameter("bias", None)
+
+        self.reset_parameters()
+
+    def reset_parameters(self) -> None:
+        nn.init.xavier_uniform_(self.lin.weight)
+        if self.bias is not None:
+            nn.init.zeros_(self.bias)
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        edge_index: torch.Tensor,
+        edge_weight: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
+        num_nodes = x.size(0)
+        device = x.device
+        dtype = x.dtype
+
+        if edge_weight is None:
+            ew = torch.ones((edge_index.size(1),), dtype=dtype, device=device)
+        else:
+            ew = edge_weight.to(device=device, dtype=dtype)
+
+        ei = edge_index.to(device=device, dtype=torch.long)
+
+        if self.normalize:
+            if self.add_self_loops:
+                # Match PyG add_remaining_self_loops(..., fill_value=1.0 or 2.0)
+                non_loop_mask = ei[0] != ei[1]
+                ei_no_loops = ei[:, non_loop_mask]
+                ew_no_loops = ew[non_loop_mask]
+
+                loop_idx = torch.arange(0, num_nodes, dtype=torch.long, device=device)
+                loop_ei = loop_idx.unsqueeze(0).repeat(2, 1)
+
+                fill_val = 2.0 if self.improved else 1.0
+                loop_weight = torch.full((num_nodes,), fill_val, dtype=dtype, device=device)
+
+                existing_loops = ei[:, ~non_loop_mask]
+                if existing_loops.numel() > 0:
+                    loop_weight[existing_loops[0]] = ew[~non_loop_mask]
+
+                ei = torch.cat([ei_no_loops, loop_ei], dim=1)
+                ew = torch.cat([ew_no_loops, loop_weight], dim=0)
+
+            row, col = ei[0], ei[1]  # source -> target (PyG default flow="source_to_target")
+            deg = torch.zeros(num_nodes, dtype=dtype, device=device)
+            deg.scatter_add_(0, col, ew)
+            deg_inv_sqrt = deg.pow(-0.5)
+            deg_inv_sqrt.masked_fill_(deg_inv_sqrt == float("inf"), 0.0)
+            norm = deg_inv_sqrt[row] * ew * deg_inv_sqrt[col]
+        else:
+            row, col = ei[0], ei[1]
+            norm = ew
+
+        h = self.lin(x)
+        msg = h[row] * norm.unsqueeze(-1)
+        out = torch.zeros((num_nodes, self.out_channels), dtype=h.dtype, device=device)
+        out.index_add_(0, col, msg)
+
+        if self.bias is not None:
+            out = out + self.bias
+        return out
 
 
 def build_spatiotemporal_sequence_tensor(
