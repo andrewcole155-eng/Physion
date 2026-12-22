@@ -264,41 +264,104 @@ def inject_accessible_console_css() -> None:
     )
 
 
-def _extract_quantile_triplet(horizon_dict: Optional[dict]) -> Tuple[Optional[float], Optional[float], Optional[float]]:
-    """Safely extracts (p10, p50, p90) regardless of dict key naming convention in physion_inference."""
-    if not isinstance(horizon_dict, dict) or not horizon_dict:
-        return None, None, None
+def _resolve_forecasts_map(gnn_pred: Optional[dict]) -> Dict[int, Tuple[Optional[float], Optional[float], Optional[float]]]:
+    """
+    Universally extracts {15: (p10, p50, p90), 30: (p10, p50, p90), 60: (p10, p50, p90)}
+    from `gnn_pred` regardless of whether physion_inference keys it under
+    `forecasts`, `horizon_forecasts`, `forecast_mmol`, `quantiles`, or list/dict entries.
+    """
+    out: Dict[int, Tuple[Optional[float], Optional[float], Optional[float]]] = {}
+    if not isinstance(gnn_pred, dict) or not gnn_pred:
+        return out
 
-    def _pick(keys: List[str]) -> Optional[float]:
-        for k in keys:
-            if k in horizon_dict and horizon_dict[k] is not None:
-                try:
-                    val = float(horizon_dict[k])
-                    if np.isfinite(val):
-                        return val
-                except (TypeError, ValueError):
-                    continue
-        return None
+    # Locate candidate container dict
+    container = None
+    for cand_key in (
+        "forecasts",
+        "forecast_horizons",
+        "horizon_forecasts",
+        "forecast",
+        "forecast_mmol",
+        "trajectory",
+        "quantiles",
+        "predictions",
+    ):
+        val = gnn_pred.get(cand_key)
+        if isinstance(val, (dict, list)) and val:
+            container = val
+            break
 
-    p10 = _pick(["p10", "p10_mmol", "q10", "q_10", "p_10", "lower", "low"])
-    p50 = _pick(["p50", "p50_mmol", "q50", "q_50", "p_50", "median", "median_mmol"])
-    p90 = _pick(["p90", "p90_mmol", "q90", "q_90", "p_90", "upper", "high"])
-    if p50 is None:
-        for k, v in horizon_dict.items():
-            kl = str(k).lower()
+    # Fallback: scan any nested dict in gnn_pred whose keys mention 15 / 30 / 60
+    if container is None:
+        for k, v in gnn_pred.items():
+            if isinstance(v, dict) and any(h in str(sk) for sk in v.keys() for h in ("15", "30", "60")):
+                container = v
+                break
+
+    def _parse_entry(entry: Any) -> Tuple[Optional[float], Optional[float], Optional[float]]:
+        if isinstance(entry, (list, tuple)) and len(entry) >= 3:
             try:
-                fv = float(v)
+                vals = sorted([float(entry[0]), float(entry[1]), float(entry[2])])
+                if all(np.isfinite(vals)):
+                    return vals[0], vals[1], vals[2]
+            except (TypeError, ValueError):
+                return None, None, None
+        if not isinstance(entry, dict) or not entry:
+            return None, None, None
+
+        p10 = p50 = p90 = None
+        for ek, ev in entry.items():
+            if ev is None:
+                continue
+            try:
+                fv = float(ev)
             except (TypeError, ValueError):
                 continue
             if not np.isfinite(fv):
                 continue
-            if p10 is None and ("10" in kl or "low" in kl):
+            kl = str(ek).lower()
+            if p10 is None and ("10" in kl or "low" in kl or "min" in kl or "lower" in kl):
                 p10 = fv
-            elif p50 is None and ("50" in kl or "med" in kl):
+            elif p50 is None and ("50" in kl or "med" in kl or "mid" in kl or kl in ("mmol", "glucose_mmol", "value")):
                 p50 = fv
-            elif p90 is None and ("90" in kl or "high" in kl or "up" in kl):
+            elif p90 is None and ("90" in kl or "high" in kl or "max" in kl or "upper" in kl):
                 p90 = fv
-    return p10, p50, p90
+        return p10, p50, p90
+
+    if isinstance(container, dict):
+        for h in (15, 30, 60):
+            matched_entry = None
+            for ck, cv in container.items():
+                cks = str(ck).lower().strip()
+                if cks in (f"{h}m", f"+{h}m", f"{h}min", f"{h}_min", str(h), f"h{h}"):
+                    matched_entry = cv
+                    break
+            if matched_entry is None:
+                for ck, cv in container.items():
+                    if str(h) in str(ck):
+                        matched_entry = cv
+                        break
+            if matched_entry is not None:
+                trip = _parse_entry(matched_entry)
+                if trip[1] is not None:
+                    out[h] = trip
+    elif isinstance(container, list):
+        horizons = [15, 30, 60]
+        for idx, item in enumerate(container[:3]):
+            if isinstance(item, dict) and "horizon_min" in item:
+                h = int(item["horizon_min"])
+            else:
+                h = horizons[idx]
+            trip = _parse_entry(item)
+            if trip[1] is not None:
+                out[h] = trip
+
+    return out
+
+
+def _extract_quantile_triplet(horizon_dict: Optional[dict]) -> Tuple[Optional[float], Optional[float], Optional[float]]:
+    fake_pred = {"forecasts": {"30m": horizon_dict}} if horizon_dict else {}
+    return _resolve_forecasts_map(fake_pred).get(30, (None, None, None))
 
 
 def _classify_movement(roc_mmol_min: Optional[float]) -> Tuple[str, str, str]:
@@ -439,9 +502,9 @@ def evaluate_human_glucose_status(
     # Extract STGNN forecasts safely
     gnn_pred = gnn_pred or {}
     corr = corr or {}
-    forecasts = gnn_pred.get("forecasts") or {}
-    p10_30, p50_30, p90_30 = _extract_quantile_triplet(forecasts.get("30m"))
-    p10_60, p50_60, p90_60 = _extract_quantile_triplet(forecasts.get("60m"))
+    f_map = _resolve_forecasts_map(gnn_pred)
+    p10_30, p50_30, p90_30 = f_map.get(30, (None, None, None))
+    p10_60, p50_60, p90_60 = f_map.get(60, (None, None, None))
 
     spread_30 = (p90_30 - p10_30) if (p90_30 is not None and p10_30 is not None) else 0.0
     spread_60 = (p90_60 - p10_60) if (p90_60 is not None and p10_60 is not None) else 0.0
@@ -847,12 +910,39 @@ def _build_human_trajectory_figure(
                 kal_col = candidate
                 break
         if kal_col is not None:
-            kal_df = window_df.dropna(subset=[kal_col])
+            kal_y = pd.to_numeric(window_df[kal_col], errors="coerce").copy()
+            # Break green line whenever consecutive valid Kalman points are > 6 minutes apart
+            valid_kal = window_df.loc[kal_y.notna(), "aest_dt"]
+            if len(valid_kal) >= 2:
+                gap_mask = valid_kal.diff().dt.total_seconds().div(60.0) > 6.0
+                gap_indices = valid_kal.index[gap_mask]
+                # Insert explicit NaN break points right before each gap so Plotly never draws diagonal bridges
+                kal_segments_x = []
+                kal_segments_y = []
+                prev_t = None
+                for idx_row, row_w in window_df.iterrows():
+                    yv = kal_y.loc[idx_row]
+                    tv = row_w["aest_dt"]
+                    if pd.isna(yv):
+                        kal_segments_x.append(tv)
+                        kal_segments_y.append(np.nan)
+                    else:
+                        if prev_t is not None and (tv - prev_t).total_seconds() > 360.0:
+                            kal_segments_x.append(prev_t + timedelta(seconds=1))
+                            kal_segments_y.append(np.nan)
+                        kal_segments_x.append(tv)
+                        kal_segments_y.append(float(yv))
+                        prev_t = tv
+            else:
+                kal_segments_x = list(window_df["aest_dt"])
+                kal_segments_y = list(kal_y)
+
             fig.add_trace(
                 go.Scatter(
-                    x=kal_df["aest_dt"],
-                    y=pd.to_numeric(kal_df[kal_col], errors="coerce"),
+                    x=kal_segments_x,
+                    y=kal_segments_y,
                     mode="lines",
+                    connectgaps=False,
                     name="Smoothed glucose trend (Green)",
                     line=dict(color="#3fb950", width=3.0),
                     hovertemplate="<b>Smoothed glucose trend</b><br>%{x|%I:%M %p}: <b>%{y:.1f} mmol/L</b><extra></extra>",
@@ -883,20 +973,22 @@ def _build_human_trajectory_figure(
         )
 
         # 3. PURPLE + SHADED AREA: Predicted glucose trajectory & uncertainty cone (separated from historical)
-        forecasts = (gnn_pred or {}).get("forecasts") or {}
+        f_map_fig = _resolve_forecasts_map(gnn_pred)
+        kal_anchor = float(interp.kalman_mmol) if (interp.kalman_mmol is not None and np.isfinite(interp.kalman_mmol)) else last_g
         pts_t = [last_t]
-        pts_p10 = [last_g]
-        pts_p50 = [last_g]
-        pts_p90 = [last_g]
+        pts_p10 = [kal_anchor]
+        pts_p50 = [kal_anchor]
+        pts_p90 = [kal_anchor]
         for h_min in (15, 30, 60):
-            p10, p50, p90 = _extract_quantile_triplet(forecasts.get(f"{h_min}m"))
+            p10, p50, p90 = f_map_fig.get(h_min, (None, None, None))
             if p50 is not None:
                 pts_t.append(last_t + timedelta(minutes=h_min))
                 pts_p50.append(p50)
                 pts_p10.append(p10 if p10 is not None else p50)
                 pts_p90.append(p90 if p90 is not None else p50)
 
-        if len(pts_t) > 1 and not interp.is_stale:
+        # Extend x-axis slightly to the right so the +60m purple forecast & "Now" label never get clipped
+        if len(pts_t) > 1:
             # Shaded uncertainty band (p10 to p90)
             fig.add_trace(
                 go.Scatter(
@@ -1526,9 +1618,10 @@ def render_human_centred_console1(
             )
         with ad2:
             st.markdown("**Forecast Quantiles & PK Parameters**")
-            f15_t = _extract_quantile_triplet((gnn_pred.get("forecasts") or {}).get("15m"))
-            f30_t = _extract_quantile_triplet((gnn_pred.get("forecasts") or {}).get("30m"))
-            f60_t = _extract_quantile_triplet((gnn_pred.get("forecasts") or {}).get("60m"))
+            _adv_fmap = _resolve_forecasts_map(gnn_pred)
+            f15_t = _adv_fmap.get(15, (None, None, None))
+            f30_t = _adv_fmap.get(30, (None, None, None))
+            f60_t = _adv_fmap.get(60, (None, None, None))
 
             def _fmt_q(trip: Tuple[Optional[float], Optional[float], Optional[float]]) -> str:
                 if trip[1] is None:
