@@ -47,6 +47,7 @@ from app.graph.physiology_topology import (
 from app.ingestion.adapters.librelinkup_bridge import LibreLinkUpBridge
 from app.ingestion.adapters.libreview_importer import import_libreview_csv
 from app.ingestion.consumer import process_decoded_envelope
+from app.dashboard.human_console import render_human_centred_console1
 from app.ml.physion_inference import (
     PhysionGNNInferenceEngine,
     _compute_logged_novorapid_and_carbs_at,
@@ -536,65 +537,7 @@ if workspace.startswith("1."):
         toujeo_r = snap8["NODE-05"]["toujeo_basal_u_hr"] or 0.0
         levemir_r = snap8["NODE-06"]["levemir_basal_u_hr"] or 0.0
 
-        h1, h2, h3, h4, h5, h6 = st.columns(6)
-        h1.metric(
-            "Live Glucose (NODE-01)",
-            f"{g_val:.2f} mmol/L {glyph}" if pd.notna(g_val) else f"{latest['quality_flag']}",
-            f"{mgdl_val:.0f} mg/dL | {latest['data_origin']}" if pd.notna(mgdl_val) else str(latest["data_origin"]),
-            delta_color="off",
-        )
-        h2.metric(
-            "Kalman Filtered & RoC",
-            f"{(latest['kalman_glucose_mmol'] or g_val or 0.0):.2f} mmol/L",
-            f"{(roc_val or 0.0):+.3f} mmol/L/min",
-            delta_color="off",
-        )
-        h3.metric(
-            "NovoRapid Bolus IOB",
-            f"{novo_iob:.2f} U",
-            f"Carb appearance: {(snap8['NODE-03']['carb_absorption_g_min'] or 0.0):.2f} g/m",
-            delta_color="off",
-        )
-        h4.metric(
-            "Active Basal (20:15 AEST)",
-            f"{(toujeo_r + levemir_r):.2f} U/hr",
-            f"Toujeo {toujeo_r:.2f} | Levemir {levemir_r:.2f}",
-            delta_color="off",
-        )
-        h5.metric(
-            "TIR (3.9–10.0) & CV%",
-            f"{metrics['tir_pct']:.1f}% TIR",
-            f"CV {metrics['cv_pct']:.1f}% | Median {metrics['median_mmol']:.2f}",
-            delta_color="off",
-        )
-        h6.metric(
-            "Libre 2 Plus Wear",
-            f"Day {wear_day} / 15",
-            f"{rem_days:.1f} days remaining",
-            delta_color="off",
-        )
-
-        st.progress(
-            min(1.0, wear_h / 360.0),
-            text=(
-                f"FreeStyle Libre 2 Plus: {wear_h:.1f} / 360.0h ({latest['sensor_serial'] or 'SENSOR'}) | "
-                f"Engine: {gnn_pred.get('model_version', 'PhysionSTGNN')} {gnn_pred.get('sequence_shape', '')}"
-            ),
-        )
-
-        cls_name = corr["classification"]
-        if cls_name == "SENSOR_COMPRESSION_ARTIFACT":
-            st.warning(f"🛏️ **COMPRESSION-LOW ARTIFACT ISOLATED:** {corr['summary']}")
-        elif cls_name == "IMPENDING_HYPO_30M":
-            st.error(f"⚠️ **HYPOGLYCEMIC TRAJECTORY RISK:** {corr['summary']}")
-        elif cls_name in ("POSTPRANDIAL_SPIKE", "DAWN_PHENOMENON"):
-            st.info(f"📈 **METABOLIC EXCURSION ({cls_name}):** {corr['summary']}")
-        else:
-            _live_novo = float(locals().get("novo_iob") or locals().get("ev_novo") or locals().get("active_novo_iob") or 0.0)
-            _summary_txt = str(corr["summary"]).replace("NovoRapid 0.0U", f"NovoRapid {_live_novo:.2f}U") if _live_novo > 0 else corr["summary"]
-            st.success(f"✅ **EUGLYCEMIC HOMEOSTASIS:** {_summary_txt}")
-
-        render_console1_mrv_summary(
+        render_human_centred_console1(
             latest_row=latest,
             cgm_df=cgm_df,
             wear_h=wear_h,
@@ -602,92 +545,6 @@ if workspace.startswith("1."):
             corr=corr,
             local_scope=dict(locals()),
         )
-
-        recent_df = cgm_df
-        fig = go.Figure()
-        fig.add_hrect(
-            y0=3.9,
-            y1=10.0,
-            fillcolor="rgba(0, 200, 83, 0.09)",
-            line_width=0,
-            annotation_text="AU Target Range (3.9–10.0 mmol/L)",
-        )
-        fig.add_hline(y=3.9, line_dash="dash", line_color="#ff5252")
-        fig.add_hline(y=3.0, line_dash="dot", line_color="#d50000")
-        fig.add_hline(y=10.0, line_dash="dash", line_color="#ffb300")
-
-        fig.add_trace(
-            go.Scatter(
-                x=recent_df["local_aest"],
-                y=recent_df["glucose_mmol"],
-                mode="markers+lines",
-                marker=dict(size=5, color="#29b6f6"),
-                line=dict(color="rgba(41,182,246,0.55)", width=1.6),
-                name="Measured CGM (mmol/L)",
-            )
-        )
-        if recent_df["kalman_glucose_mmol"].notna().any():
-            fig.add_trace(
-                go.Scatter(
-                    x=recent_df["local_aest"],
-                    y=recent_df["kalman_glucose_mmol"],
-                    mode="lines",
-                    line=dict(color="#00e676", width=2.5),
-                    name="Causal Kalman Filtered (Live 1m)",
-                )
-            )
-
-        y_candidates = [float(recent_df["glucose_mmol"].max()) if recent_df["glucose_mmol"].notna().any() else 11.0, 10.8]
-        y_low_candidates = [float(recent_df["glucose_mmol"].min()) if recent_df["glucose_mmol"].notna().any() else 3.5, 3.0]
-
-        if gnn_pred.get("horizon_forecasts_mmol") and pd.notna(g_val):
-            t_last = recent_df["local_aest"].iloc[-1]
-            f_times = [
-                t_last,
-                t_last + pd.Timedelta(minutes=15),
-                t_last + pd.Timedelta(minutes=30),
-                t_last + pd.Timedelta(minutes=60),
-            ]
-            hf = gnn_pred["horizon_forecasts_mmol"]
-            p10s = [float(g_val), hf["15m"]["p10_mmol"], hf["30m"]["p10_mmol"], hf["60m"]["p10_mmol"]]
-            p50s = [float(g_val), hf["15m"]["p50_mmol"], hf["30m"]["p50_mmol"], hf["60m"]["p50_mmol"]]
-            p90s = [float(g_val), hf["15m"]["p90_mmol"], hf["30m"]["p90_mmol"], hf["60m"]["p90_mmol"]]
-            y_candidates.append(max(p90s))
-            y_low_candidates.append(min(p10s))
-
-            fig.add_trace(go.Scatter(x=f_times, y=p90s, mode="lines", line=dict(width=0), showlegend=False))
-            fig.add_trace(
-                go.Scatter(
-                    x=f_times,
-                    y=p10s,
-                    mode="lines",
-                    fill="tonexty",
-                    fillcolor="rgba(224, 64, 251, 0.20)",
-                    line=dict(width=0),
-                    name="Seq-STGNN p10–p90 Forecast Band",
-                )
-            )
-            fig.add_trace(
-                go.Scatter(
-                    x=f_times,
-                    y=p50s,
-                    mode="lines+markers",
-                    line=dict(color="#e040fb", width=2.5, dash="dot"),
-                    name="Seq-STGNN Median Forecast (+15/30/60m)",
-                )
-            )
-
-        fig.update_layout(
-            yaxis=dict(
-                title="Interstitial Glucose (mmol/L)",
-                range=[max(1.8, min(y_low_candidates) - 0.5), max(y_candidates) + 0.8],
-            ),
-            xaxis_title="Local Time (AEST)",
-            height=450,
-            margin=dict(l=10, r=10, t=20, b=10),
-            legend=dict(orientation="h", y=1.08),
-        )
-        st.plotly_chart(fig, width="stretch")
 
 
 # ==============================================================================
