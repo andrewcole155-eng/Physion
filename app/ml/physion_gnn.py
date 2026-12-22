@@ -13,6 +13,8 @@ import torch.nn.functional as F
 
 from app.graph.physiology_topology import PHYSION_NODE_ORDER
 
+torch.set_num_threads(1)
+
 SEQ_LEN_MINUTES: int = 30
 NUM_SEQ_FEATURES: int = 5
 
