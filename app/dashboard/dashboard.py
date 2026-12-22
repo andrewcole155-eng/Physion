@@ -51,6 +51,7 @@ from app.dashboard.human_console import render_human_centred_console1
 from app.dashboard.human_agp import render_human_centred_agp_console2
 from app.dashboard.human_graph import render_human_centred_graph_console3
 from app.dashboard.human_workbench import render_human_centred_workbench_console4
+from app.dashboard.human_logbook import render_human_centred_logbook_console5
 from app.ml.physion_inference import (
     PhysionGNNInferenceEngine,
     _compute_logged_novorapid_and_carbs_at,
@@ -725,46 +726,13 @@ elif workspace.startswith("4."):
 # 5. DUAL-UNIT EXPORT & METABOLIC EVENT LOG
 # ==============================================================================
 else:
-    st.markdown("### Dual-Unit Traceable Telemetry Export (`mmol/L` + `mg/dL`) & Insulin/Meal Log")
-    if not cgm_df.empty:
-        csv_bytes = cgm_df.to_csv(index=False).encode("utf-8")
-        st.download_button(
-            "⬇️ Download Dual-Unit CGM Telemetry CSV (mmol/L + mg/dL + AEST)",
-            data=csv_bytes,
-            file_name=f"physion_cgm_{active_tenant}_{origin_filter.lower()}.csv",
-            mime="text/csv",
-        )
-        st.dataframe(cgm_df.tail(150), width="stretch", hide_index=True)
-
-    with SessionLocal() as db:
-        ev_rows = (
-            db.query(MetabolicEventRecord)
-            .filter_by(tenant_id=active_tenant)
-            .order_by(desc(MetabolicEventRecord.timestamp))
-            .limit(50)
-            .all()
-        )
-    if ev_rows:
-        st.markdown("#### Logged Meals & NovoRapid / Toujeo / Levemir Injections")
-        st.dataframe(
-            pd.DataFrame(
-                [
-                    {
-                        "timestamp_utc": r.timestamp,
-                        "event_type": r.event_type,
-                        "insulin_brand": r.insulin_brand,
-                        "insulin_units": r.insulin_units,
-                        "carbs_g": r.carbs_g,
-                        "gi_class": r.glycemic_index_class,
-                        "notes": r.notes,
-                    }
-                    for r in ev_rows
-                ]
-            ),
-            width="stretch",
-            hide_index=True,
-        )
-
+    _c5_scope = dict(locals())
+    render_human_centred_logbook_console5(
+        cgm_df=_c5_scope.get('cgm_df'),
+        SessionLocal=SessionLocal,
+        active_tenant=_c5_scope.get('active_tenant'),
+        local_scope=_c5_scope,
+    )
 if auto_refresh_60s:
     time.sleep(60)
     st.rerun()
