@@ -792,12 +792,79 @@ def _prepare_aest_dataframe(cgm_df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+
+def _fetch_logged_insulin_events(
+    start_aest: datetime,
+    end_aest: datetime,
+    tenant_id: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Fetches logged NovoRapid, Toujeo, and Levemir doses from MetabolicEventRecord
+    within [start_aest, end_aest] for plotting directly on the trajectory chart.
+    """
+    try:
+        from app.database.sqlite import SessionLocal
+        from app.models.orm import MetabolicEventRecord
+    except Exception:
+        return []
+
+    start_utc_naive = start_aest.astimezone(timezone.utc).replace(tzinfo=None)
+    # Pad +5m on end bound so a dose logged right now isn't missed
+    end_utc_naive = (end_aest + timedelta(minutes=5)).astimezone(timezone.utc).replace(tzinfo=None)
+
+    events_out: List[Dict[str, Any]] = []
+    try:
+        with SessionLocal() as db:
+            q = db.query(MetabolicEventRecord).filter(
+                MetabolicEventRecord.timestamp >= (start_utc_naive - timedelta(hours=12)),
+            )
+            if tenant_id and hasattr(MetabolicEventRecord, "tenant_id"):
+                q = q.filter(MetabolicEventRecord.tenant_id == tenant_id)
+            rows = q.order_by(MetabolicEventRecord.timestamp.asc()).all()
+
+        for r in rows:
+            units = getattr(r, "insulin_units", None)
+            if units is None or float(units) <= 0:
+                continue
+            brand_raw = str(getattr(r, "insulin_brand", "") or "").upper().strip()
+            kind_raw = str(getattr(r, "insulin_kind", "") or "").upper().strip()
+
+            if "NOVO" in brand_raw or (not brand_raw and kind_raw == "RAPID"):
+                brand = "NOVORAPID"
+            elif "TOUJEO" in brand_raw:
+                brand = "TOUJEO"
+            elif "LEVEMIR" in brand_raw:
+                brand = "LEVEMIR"
+            else:
+                continue
+
+            ev_aest = _to_aest_datetime(getattr(r, "timestamp", None))
+            if ev_aest is None:
+                continue
+            if ev_aest < start_aest or ev_aest > (end_aest + timedelta(minutes=10)):
+                continue
+
+            events_out.append(
+                {
+                    "aest_dt": ev_aest,
+                    "brand": brand,
+                    "units": float(units),
+                    "notes": str(getattr(r, "notes", "") or getattr(r, "note", "") or "").strip(),
+                }
+            )
+    except Exception:
+        return []
+
+    return events_out
+
+
 def _build_human_trajectory_figure(
     window_df: pd.DataFrame,
     interp: GlucoseInterpretation,
     gnn_pred: dict,
     target_low: float = 3.9,
     target_high: float = 10.0,
+    insulin_events: Optional[List[Dict[str, Any]]] = None,
 ) -> go.Figure:
     """Builds the high-contrast, accessible glucose trajectory & forecast Plotly figure."""
     fig = go.Figure()
@@ -904,8 +971,8 @@ def _build_human_trajectory_figure(
                 y=[last_g],
                 mode="markers+text",
                 name="Current glucose reading",
-                text=[f"  Now: {last_g:.1f} {interp.direction_arrow}"],
-                textposition="middle right",
+                text=[f"Now: {last_g:.1f} {interp.direction_arrow}"],
+                textposition="top center",
                 textfont=dict(size=13, color="#ffffff"),
                 marker=dict(
                     size=13,
@@ -955,6 +1022,100 @@ def _build_human_trajectory_figure(
                     line=dict(color="#d2a8ff", width=3.0, dash="dot"),
                     marker=dict(size=8, color="#d2a8ff", symbol="diamond"),
                     hovertemplate="<b>Estimated trajectory (model estimate)</b><br>%{x|%I:%M %p}: <b>%{y:.1f} mmol/L</b><extra></extra>",
+                )
+            )
+
+    # 4. LOGGED INSULIN NOTIFICATIONS (NovoRapid, Toujeo, Levemir)
+    if insulin_events and not window_df.empty:
+        brand_styles = {
+            "NOVORAPID": {
+                "label": "Logged NovoRapid (Amber ▼)",
+                "short": "NR",
+                "color": "#ffa657",
+                "symbol": "triangle-down",
+                "y_offset": 0.65,
+                "text_pos": "top center",
+            },
+            "TOUJEO": {
+                "label": "Logged Toujeo (Cyan ◆)",
+                "short": "Toujeo",
+                "color": "#39c5cf",
+                "symbol": "diamond",
+                "y_offset": 0.85,
+                "text_pos": "top center",
+            },
+            "LEVEMIR": {
+                "label": "Logged Levemir (Pink ■)",
+                "short": "Levemir",
+                "color": "#f778ba",
+                "symbol": "square",
+                "y_offset": -0.85,
+                "text_pos": "bottom center",
+            },
+        }
+
+        ts_numeric = window_df["aest_dt"].astype("int64").to_numpy()
+        g_numeric = window_df["glucose_mmol"].to_numpy(dtype=float)
+
+        grouped: Dict[str, List[Dict[str, Any]]] = {"NOVORAPID": [], "TOUJEO": [], "LEVEMIR": []}
+        for ev in insulin_events:
+            b = ev.get("brand", "")
+            if b not in grouped:
+                continue
+            ev_ns = pd.Timestamp(ev["aest_dt"]).value
+            g_at_ev = float(np.interp(ev_ns, ts_numeric, g_numeric))
+            ev_copy = dict(ev)
+            ev_copy["g_anchor"] = g_at_ev
+            grouped[b].append(ev_copy)
+
+            # Subtle vertical timestamp guide line for each logged injection
+            fig.add_vline(
+                x=ev["aest_dt"],
+                line_dash="dot",
+                line_width=1.2,
+                line_color=brand_styles[b]["color"],
+                opacity=0.45,
+            )
+
+        for b_key in ("NOVORAPID", "TOUJEO", "LEVEMIR"):
+            evs = grouped[b_key]
+            if not evs:
+                continue
+            st_cfg = brand_styles[b_key]
+            xs = [e["aest_dt"] for e in evs]
+            ys = [max(2.4, e["g_anchor"] + st_cfg["y_offset"]) for e in evs]
+            labels = []
+            hovers = []
+            for e in evs:
+                u_val = e["units"]
+                u_str = f"{u_val:.0f}U" if abs(u_val - round(u_val)) < 1e-6 else f"{u_val:.1f}U"
+                labels.append(f"{u_str} {st_cfg['short']}")
+                t_fmt = e["aest_dt"].strftime("%-I:%M %p")
+                note_line = f"<br>Note: {e['notes']}" if e.get("notes") else ""
+                hovers.append(
+                    f"<b>💉 Logged {b_key.title()}: {u_str}</b>"
+                    f"<br>Logged time: {t_fmt} AEST"
+                    f"<br>Sensor glucose near dose: {e['g_anchor']:.1f} mmol/L"
+                    f"{note_line}"
+                )
+
+            fig.add_trace(
+                go.Scatter(
+                    x=xs,
+                    y=ys,
+                    mode="markers+text",
+                    name=st_cfg["label"],
+                    text=labels,
+                    textposition=st_cfg["text_pos"],
+                    textfont=dict(size=12, color=st_cfg["color"]),
+                    customdata=hovers,
+                    marker=dict(
+                        size=13,
+                        color=st_cfg["color"],
+                        symbol=st_cfg["symbol"],
+                        line=dict(width=1.5, color="#0d1117"),
+                    ),
+                    hovertemplate="%{customdata}<extra></extra>",
                 )
             )
 
@@ -1227,12 +1388,24 @@ def render_human_centred_console1(
     else:
         window_df = df_all
 
+    active_tenant_id = local_scope.get("active_tenant") or local_scope.get("tenant_id")
+    if not window_df.empty:
+        _win_start = anchor_end - timedelta(hours=sel_hours)
+        _logged_ins_events = _fetch_logged_insulin_events(
+            start_aest=_win_start,
+            end_aest=anchor_end,
+            tenant_id=active_tenant_id,
+        )
+    else:
+        _logged_ins_events = []
+
     fig = _build_human_trajectory_figure(
         window_df=window_df,
         interp=interp,
         gnn_pred=gnn_pred,
         target_low=target_low,
         target_high=target_high,
+        insulin_events=_logged_ins_events,
     )
     st.plotly_chart(fig, use_container_width=True)
 
@@ -1242,7 +1415,8 @@ def render_human_centred_console1(
             "- **🟢 GREEN (Smoothed glucose trend):** Gently filtered trend line that reduces brief minute-to-minute sensor jitter.\n"
             "- **🟣 PURPLE DOTTED (Predicted glucose trajectory):** The digital-twin model's estimated path over the next 15 to 60 minutes (an estimate, never an actual sensor measurement).\n"
             "- **🟪 SHADED PURPLE AREA (Model prediction uncertainty):** The likely range around the model's short-term estimate — wider shading means lower certainty.\n"
-            f"- **🟩 GREEN BAND ({target_low:.1f}–{target_high:.1f} mmol/L):** Your configured target glucose range."
+            f"- **🟩 GREEN BAND ({target_low:.1f}–{target_high:.1f} mmol/L):** Your configured target glucose range.\n"
+            "- **🔶 AMBER ▼ / 🔷 CYAN ◆ / 🌸 PINK ■ (Logged insulin doses):** Marks each time you logged **NovoRapid** (`NR`), **Toujeo**, or **Levemir** inside the selected time window (hover over any marker to see exact time, units, and notes)."
         )
 
     # 6. YOUR GLUCOSE TODAY (Midnight AEST -> Now)
