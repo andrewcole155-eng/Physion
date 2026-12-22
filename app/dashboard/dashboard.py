@@ -15,7 +15,7 @@ os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
 
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict
 
 import pandas as pd
@@ -471,6 +471,54 @@ with st.sidebar.expander("🍽️ Log Carbs + NovoRapid (1U : 10g)", expanded=Fa
                     },
                 )
         st.sidebar.success(f"Logged {sb_carbs:.0f}g + {sb_novo:.1f}U NovoRapid.")
+        st.rerun()
+
+with st.sidebar.expander("💉 Log NovoRapid Only", expanded=False):
+    sb_novo_only = st.number_input(
+        "Injected NovoRapid (U)",
+        min_value=0.5,
+        max_value=40.0,
+        value=2.0,
+        step=0.5,
+        key="sb_novo_only_units",
+    )
+    sb_novo_mins_ago = st.number_input(
+        "Minutes ago (0 = just now)",
+        min_value=0,
+        max_value=360,
+        value=0,
+        step=5,
+        key="sb_novo_only_mins_ago",
+    )
+    sb_novo_note = st.text_input(
+        "Optional note",
+        value="",
+        placeholder="e.g., standalone bolus",
+        key="sb_novo_only_note",
+    )
+    if st.button("💾 Record NovoRapid Only", width="stretch", key="sb_btn_novo_only"):
+        ev_dt = datetime.now(timezone.utc) - timedelta(minutes=int(sb_novo_mins_ago))
+        ev_iso = ev_dt.isoformat()
+        uid_no = "NOVO-" + hashlib.sha1(f"{ev_iso}|{sb_novo_only}|ONLY".encode()).hexdigest()[:10]
+        note_clean = sb_novo_note.strip() or "Standalone NovoRapid bolus (0g carbs)"
+        with SessionLocal() as db:
+            process_decoded_envelope(
+                db,
+                None,
+                {
+                    "envelope_type": "metabolic_event",
+                    "payload": {
+                        "event_uid": uid_no,
+                        "timestamp": ev_iso,
+                        "event_type": "INSULIN_LOG",
+                        "insulin_units": float(sb_novo_only),
+                        "insulin_kind": "RAPID",
+                        "insulin_brand": "NOVORAPID",
+                        "notes": note_clean,
+                    },
+                },
+            )
+        st.sidebar.success(f"Logged {sb_novo_only:.1f}U NovoRapid.")
         st.rerun()
 
 if st.sidebar.button("💉 Confirm 8:15 PM Basal (14U Toujeo + 3U Levemir)", width="stretch"):
