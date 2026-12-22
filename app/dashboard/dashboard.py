@@ -49,6 +49,7 @@ from app.ingestion.adapters.libreview_importer import import_libreview_csv
 from app.ingestion.consumer import process_decoded_envelope
 from app.dashboard.human_console import render_human_centred_console1
 from app.dashboard.human_agp import render_human_centred_agp_console2
+from app.dashboard.human_graph import render_human_centred_graph_console3
 from app.ml.physion_inference import (
     PhysionGNNInferenceEngine,
     _compute_logged_novorapid_and_carbs_at,
@@ -686,135 +687,14 @@ elif workspace.startswith("2."):
 # 3. 8-NODE CAUSAL GRAPH, 3-INSULIN PK & FITBIT VERSA READINESS
 # ==============================================================================
 elif workspace.startswith("3."):
-    st.markdown("### 8-Node Grounded Physiological Graph (Libre 2 Plus + 3 Insulins + Fitbit Versa Twin)")
-    snap = load_latest_8_nodes(active_tenant)
-    with SessionLocal() as db:
-        gnn_pred = safe_gnn_predict(gnn_engine, db, tenant_id=active_tenant, prefer_real_cgm=prefer_real_in_gnn)
-        corr = MetabolicCorrelationEngine(db, tenant_id=active_tenant).evaluate_current_state()
-
-    overrides = compute_dynamic_edge_overrides(snap)
-    coords = {
-        "NODE-03": (-1.2, 0.9),   # Carbs
-        "NODE-04": (-1.2, 0.35),  # NovoRapid Bolus
-        "NODE-05": (-1.2, -0.25), # Toujeo 14U @ 20:15
-        "NODE-06": (-1.2, -0.85), # Levemir 3U @ 20:15
-        "NODE-02": (0.0, 0.2),    # Plasma BG Deconv
-        "NODE-07": (0.15, -0.75), # Fitbit Versa Wearable
-        "NODE-08": (0.45, 0.85),  # Circadian AEST + Sensor Wear
-        "NODE-01": (1.2, 0.2),    # Libre 2 Plus CGM_ISF
-    }
-
-    fig_g = go.Figure()
-    for e in CANONICAL_CAUSAL_EDGES:
-        x0, y0 = coords[e.source]
-        x1, y1 = coords[e.target]
-        dyn_w = overrides.get((e.source, e.target), e.base_weight)
-        edge_color = "#ff5252" if e.polarity == "ARTIFACT" else ("#00e676" if e.polarity == "EXCITATORY" else "#29b6f6")
-        fig_g.add_trace(
-            go.Scatter(
-                x=[x0, x1],
-                y=[y0, y1],
-                mode="lines",
-                line=dict(width=max(1.6, dyn_w * 2.8), color=edge_color),
-                hoverinfo="text",
-                text=f"{e.source} → {e.target} ({e.mechanism}, w={dyn_w:.2f})",
-                showlegend=False,
-            )
-        )
-
-    nx_list, ny_list, n_labels, n_colors = [], [], [], []
-    for nid in PHYSION_NODE_ORDER:
-        x_c, y_c = coords[nid]
-        nx_list.append(x_c)
-        ny_list.append(y_c)
-        nd = snap[nid]
-        origin = nd.get("data_origin", "SIMULATED")
-        n_labels.append(f"{nid}<br>{PHYSION_CANONICAL_NODES[nid]}")
-        if origin == "PHYSICAL":
-            n_colors.append("#00e676")   # Green = Live Hardware
-        elif origin == "SCHEDULED_PK":
-            n_colors.append("#ab47bc")   # Purple = Grounded PK / Clock Math
-        else:
-            n_colors.append("#29b6f6")   # Blue = Fitbit Versa Simulated Twin
-
-    fig_g.add_trace(
-        go.Scatter(
-            x=nx_list,
-            y=ny_list,
-            mode="markers+text",
-            marker=dict(size=28, color=n_colors, line=dict(width=2, color="#ffffff")),
-            text=n_labels,
-            textposition="top center",
-            name="Green=Physical | Purple=Insulin PK/Clock | Blue=Fitbit Sim",
-        )
+    render_human_centred_graph_console3(
+        latest_row=latest,
+        cgm_df=cgm_df,
+        wear_h=wear_h,
+        gnn_pred=gnn_pred,
+        corr=corr,
+        local_scope=dict(locals()),
     )
-    fig_g.update_layout(
-        height=420,
-        xaxis=dict(visible=False, range=[-1.65, 1.65]),
-        yaxis=dict(visible=False, range=[-1.25, 1.25]),
-        margin=dict(l=10, r=10, t=20, b=10),
-        legend=dict(orientation="h", y=1.06),
-    )
-
-    c_graph, c_attr = st.columns([1.25, 1.0])
-    with c_graph:
-        st.plotly_chart(fig_g, width="stretch")
-    with c_attr:
-        st.markdown(
-            f"#### Seq-STGNN State: `{gnn_pred.get('predicted_state', 'N/A')}` "
-            f"({gnn_pred.get('confidence_pct', 0):.1f}%)"
-        )
-        if gnn_pred.get("top_causal_edges"):
-            st.dataframe(pd.DataFrame(gnn_pred["top_causal_edges"]), width="stretch", hide_index=True)
-        st.markdown("**Correlator Evidence:**")
-        for ev in corr.get("causal_evidence", []):
-            st.markdown(f"- {ev}")
-
-    st.markdown("#### Synchronized 8-Node Compartment & Fitbit Versa Readiness Summary")
-    compact_rows = []
-    for nid in PHYSION_NODE_ORDER:
-        d = snap[nid]
-        if nid == "NODE-01":
-            p_val = f"{d['glucose_mmol']:.2f} mmol/L" if d["glucose_mmol"] is not None else "WARMUP/OOR"
-            s_val = f"Kalman {(d['kalman_glucose_mmol'] or 0.0):.2f} | RoC {(d['rate_of_change_mmol_min'] or 0.0):+.3f}/min"
-        elif nid == "NODE-02":
-            p_val = f"{(d['plasma_bg_est_mmol'] or d['glucose_mmol'] or 5.4):.2f} mmol/L"
-            s_val = "Fick vascular lag deconvolution (~8m lead)"
-        elif nid == "NODE-03":
-            p_val = f"{(d['carb_absorption_g_min'] or 0.0):.3f} g/min"
-            s_val = "Logged meal carbohydrate appearance"
-        elif nid == "NODE-04":
-            p_val = f"{(d['novorapid_iob_u'] or 0.0):.2f} U IOB"
-            s_val = "NovoRapid (aspart) bolus (1U : 10g carb-coupled)"
-        elif nid == "NODE-05":
-            p_val = f"{(d['toujeo_basal_u_hr'] or 0.0):.3f} U/hr"
-            s_val = f"Toujeo SoloStar ({settings.TOUJEO_DAILY_UNITS:.0f}U @ 20:15 AEST 36h depot)"
-        elif nid == "NODE-06":
-            p_val = f"{(d['levemir_basal_u_hr'] or 0.0):.3f} U/hr"
-            s_val = f"Levemir ({settings.LEVEMIR_DAILY_UNITS:.0f}U @ 20:15 AEST overnight curve)"
-        elif nid == "NODE-07":
-            slp = SLEEP_STAGE_LABELS.get(int(d.get("sleep_stage_code") or 0), "Awake")
-            p_val = f"{(d['heart_rate_bpm'] or 64):.0f} bpm | HRV {(d['hrv_rmssd_ms'] or 52):.0f} ms | {(d['activity_mets'] or 1.0):.1f} MET"
-            s_val = (
-                f"Fitbit Versa Sim: {int(d.get('steps_per_min') or 0)} steps/m | AZM {int(d.get('active_zone_min') or 0)} | "
-                f"BrPM {(d.get('breathing_rate_brpm') or 14.0):.1f} | Skin dT {(d.get('skin_temp_delta_c') or 0.0):+.2f}°C | {slp}"
-            )
-        else:
-            p_val = f"Dawn idx {(d['cortisol_stress_index'] or 0.2):.2f} | Comp {(d['compression_pressure_index'] or 0.0):.2f}"
-            s_val = f"AEST 24h Clock + Libre Wear ({(d['elapsed_wear_hours'] or 0.0):.1f}/360h)"
-
-        compact_rows.append(
-            {
-                "Node": nid,
-                "Compartment": d["compartment"],
-                "Provenance": d["data_origin"],
-                "Primary Reading": p_val,
-                "Details / Multimodal Channels": s_val,
-            }
-        )
-    st.dataframe(pd.DataFrame(compact_rows), width="stretch", hide_index=True)
-
-
 # ==============================================================================
 # 4. LIBRE 2 PLUS INGESTION & DIGITAL TWIN WORKBENCH
 # ==============================================================================
