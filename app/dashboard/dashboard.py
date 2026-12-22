@@ -513,7 +513,7 @@ prefer_real_in_gnn = origin_filter in ("REAL_ONLY", "PHYSICAL", "HISTORICAL_IMPO
 # 1. LIVE GLUCOSE HERO, 3-INSULIN PK & STGNN FORECAST
 # ==============================================================================
 if workspace.startswith("1."):
-    st.markdown("### Live Interstitial Glucose, Active 3-Insulin PK & Sequence-STGNN Trajectory")
+    st.markdown("### Personal Glucose & Digital Twin Companion")
 
     if cgm_df.empty:
         st.info(f"No CGM telemetry matches filter `{origin_filter}`.")

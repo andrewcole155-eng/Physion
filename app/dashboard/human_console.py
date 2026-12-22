@@ -280,9 +280,24 @@ def _extract_quantile_triplet(horizon_dict: Optional[dict]) -> Tuple[Optional[fl
                     continue
         return None
 
-    p10 = _pick(["p10", "p10_mmol", "q10", "lower", "low"])
-    p50 = _pick(["p50", "p50_mmol", "q50", "median", "median_mmol"])
-    p90 = _pick(["p90", "p90_mmol", "q90", "upper", "high"])
+    p10 = _pick(["p10", "p10_mmol", "q10", "q_10", "p_10", "lower", "low"])
+    p50 = _pick(["p50", "p50_mmol", "q50", "q_50", "p_50", "median", "median_mmol"])
+    p90 = _pick(["p90", "p90_mmol", "q90", "q_90", "p_90", "upper", "high"])
+    if p50 is None:
+        for k, v in horizon_dict.items():
+            kl = str(k).lower()
+            try:
+                fv = float(v)
+            except (TypeError, ValueError):
+                continue
+            if not np.isfinite(fv):
+                continue
+            if p10 is None and ("10" in kl or "low" in kl):
+                p10 = fv
+            elif p50 is None and ("50" in kl or "med" in kl):
+                p50 = fv
+            elif p90 is None and ("90" in kl or "high" in kl or "up" in kl):
+                p90 = fv
     return p10, p50, p90
 
 
@@ -359,7 +374,7 @@ def evaluate_human_glucose_status(
         freshness_min = max(0.0, (now_ref_aest - latest_aest).total_seconds() / 60.0)
         latest_time_str = latest_aest.strftime("%-I:%M %p AEST")
         if freshness_min < 1.5:
-            freshness_label = "Just updated (less than 2 minutes ago)"
+            freshness_label = "just updated, under 2 minutes ago"
         elif freshness_min < 60.0:
             freshness_label = f"{int(round(freshness_min))} minutes ago"
         else:
@@ -669,8 +684,9 @@ def evaluate_human_glucose_status(
                 if (p50_30 is not None and not forecast_is_uncertain)
                 else ""
             )
+            _rate_clean = rate_english[0].lower() + rate_english[1:]
             act_expl = (
-                f"Your glucose is increasing ({rate_english.lower()}).{proj_note} "
+                f"Your glucose is {_rate_clean}.{proj_note} "
                 "Monitoring over the next 20–30 minutes helps you see whether this rise settles naturally."
             )
             next_chk = "When to check again: Take another look in about 20–30 minutes (or sooner if you feel any change)."
@@ -681,7 +697,7 @@ def evaluate_human_glucose_status(
                 "and is decreasing slowly. Continue routine monitoring and follow your established diabetes management plan if needed."
             )
             act_expl = (
-                f"Your glucose is drifting downward ({rate_english.lower()}) while still comfortably inside range. "
+                f"Your glucose is {rate_english[0].lower() + rate_english[1:]} while still comfortably inside range. "
                 "Checking back ensures it levels off well above your lower boundary."
             )
             next_chk = "When to check again: Check back in about 20–30 minutes to confirm the downward drift stabilizes."
@@ -1348,7 +1364,7 @@ def render_human_centred_console1(
     )
     toujeo_r = float(local_scope.get("toujeo_r") or local_scope.get("toujeo_rate") or 0.48)
     levemir_r = float(local_scope.get("levemir_r") or local_scope.get("levemir_rate") or 0.05)
-    total_bg_insulin = toujeo_r + levemir_r
+    total_bg_insulin = round(toujeo_r, 2) + round(levemir_r, 2)
 
     ic1, ic2, ic3 = st.columns(3)
     with ic1:
