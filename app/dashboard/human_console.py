@@ -264,104 +264,48 @@ def inject_accessible_console_css() -> None:
     )
 
 
-def _resolve_forecasts_map(gnn_pred: Optional[dict]) -> Dict[int, Tuple[Optional[float], Optional[float], Optional[float]]]:
-    """
-    Universally extracts {15: (p10, p50, p90), 30: (p10, p50, p90), 60: (p10, p50, p90)}
-    from `gnn_pred` regardless of whether physion_inference keys it under
-    `forecasts`, `horizon_forecasts`, `forecast_mmol`, `quantiles`, or list/dict entries.
-    """
+def _resolve_forecasts_map(
+    gnn_pred: Optional[dict],
+) -> Dict[int, Tuple[Optional[float], Optional[float], Optional[float]]]:
+    """Extracts {15: (p10, p50, p90), 30: (p10, p50, p90), 60: (p10, p50, p90)} from `horizon_forecasts_mmol`."""
     out: Dict[int, Tuple[Optional[float], Optional[float], Optional[float]]] = {}
     if not isinstance(gnn_pred, dict) or not gnn_pred:
         return out
 
-    # Locate candidate container dict
-    container = None
-    for cand_key in (
-        "forecasts",
-        "forecast_horizons",
-        "horizon_forecasts",
-        "forecast",
-        "forecast_mmol",
-        "trajectory",
-        "quantiles",
-        "predictions",
-    ):
-        val = gnn_pred.get(cand_key)
-        if isinstance(val, (dict, list)) and val:
-            container = val
-            break
+    container = (
+        gnn_pred.get("horizon_forecasts_mmol")
+        or gnn_pred.get("forecasts")
+        or gnn_pred.get("horizon_forecasts")
+    )
+    if not isinstance(container, dict):
+        return out
 
-    # Fallback: scan any nested dict in gnn_pred whose keys mention 15 / 30 / 60
-    if container is None:
-        for k, v in gnn_pred.items():
-            if isinstance(v, dict) and any(h in str(sk) for sk in v.keys() for h in ("15", "30", "60")):
-                container = v
-                break
-
-    def _parse_entry(entry: Any) -> Tuple[Optional[float], Optional[float], Optional[float]]:
-        if isinstance(entry, (list, tuple)) and len(entry) >= 3:
-            try:
-                vals = sorted([float(entry[0]), float(entry[1]), float(entry[2])])
-                if all(np.isfinite(vals)):
-                    return vals[0], vals[1], vals[2]
-            except (TypeError, ValueError):
-                return None, None, None
-        if not isinstance(entry, dict) or not entry:
-            return None, None, None
-
-        p10 = p50 = p90 = None
-        for ek, ev in entry.items():
-            if ev is None:
-                continue
-            try:
-                fv = float(ev)
-            except (TypeError, ValueError):
-                continue
-            if not np.isfinite(fv):
-                continue
-            kl = str(ek).lower()
-            if p10 is None and ("10" in kl or "low" in kl or "min" in kl or "lower" in kl):
-                p10 = fv
-            elif p50 is None and ("50" in kl or "med" in kl or "mid" in kl or kl in ("mmol", "glucose_mmol", "value")):
-                p50 = fv
-            elif p90 is None and ("90" in kl or "high" in kl or "max" in kl or "upper" in kl):
-                p90 = fv
-        return p10, p50, p90
-
-    if isinstance(container, dict):
-        for h in (15, 30, 60):
-            matched_entry = None
-            for ck, cv in container.items():
-                cks = str(ck).lower().strip()
-                if cks in (f"{h}m", f"+{h}m", f"{h}min", f"{h}_min", str(h), f"h{h}"):
-                    matched_entry = cv
-                    break
-            if matched_entry is None:
-                for ck, cv in container.items():
-                    if str(h) in str(ck):
-                        matched_entry = cv
-                        break
-            if matched_entry is not None:
-                trip = _parse_entry(matched_entry)
-                if trip[1] is not None:
-                    out[h] = trip
-    elif isinstance(container, list):
-        horizons = [15, 30, 60]
-        for idx, item in enumerate(container[:3]):
-            if isinstance(item, dict) and "horizon_min" in item:
-                h = int(item["horizon_min"])
-            else:
-                h = horizons[idx]
-            trip = _parse_entry(item)
-            if trip[1] is not None:
-                out[h] = trip
-
+    for h in (15, 30, 60):
+        entry = container.get(f"{h}m") or container.get(str(h))
+        if not isinstance(entry, dict):
+            continue
+        p10 = entry.get("p10_mmol") if entry.get("p10_mmol") is not None else entry.get("p10")
+        p50 = entry.get("p50_mmol") if entry.get("p50_mmol") is not None else entry.get("p50")
+        p90 = entry.get("p90_mmol") if entry.get("p90_mmol") is not None else entry.get("p90")
+        try:
+            p50_f = float(p50) if p50 is not None else None
+            p10_f = float(p10) if p10 is not None else p50_f
+            p90_f = float(p90) if p90 is not None else p50_f
+            if p50_f is not None and np.isfinite(p50_f):
+                out[h] = (p10_f, p50_f, p90_f)
+        except (TypeError, ValueError):
+            continue
     return out
 
 
-def _extract_quantile_triplet(horizon_dict: Optional[dict]) -> Tuple[Optional[float], Optional[float], Optional[float]]:
-    fake_pred = {"forecasts": {"30m": horizon_dict}} if horizon_dict else {}
-    return _resolve_forecasts_map(fake_pred).get(30, (None, None, None))
+def _extract_quantile_triplet(
+    horizon_dict: Optional[dict],
+) -> Tuple[Optional[float], Optional[float], Optional[float]]:
+    if not isinstance(horizon_dict, dict):
+        return None, None, None
+    return _resolve_forecasts_map({"horizon_forecasts_mmol": {"30m": horizon_dict}}).get(
+        30, (None, None, None)
+    )
 
 
 def _classify_movement(roc_mmol_min: Optional[float]) -> Tuple[str, str, str]:
@@ -1603,8 +1547,12 @@ def render_human_centred_console1(
             or corr.get("classification")
             or "UNKNOWN"
         )
-        class_probs = gnn_pred.get("class_probabilities") or gnn_pred.get("probabilities") or {}
-        top_conf = max(class_probs.values()) * 100.0 if isinstance(class_probs, dict) and class_probs else None
+        if gnn_pred.get("confidence_pct") is not None:
+            top_conf = float(gnn_pred["confidence_pct"])
+        else:
+            class_probs = gnn_pred.get("class_probabilities_pct") or gnn_pred.get("class_probabilities") or {}
+            raw_max = max(class_probs.values()) if isinstance(class_probs, dict) and class_probs else None
+            top_conf = (raw_max * 100.0 if raw_max <= 1.0 else raw_max) if raw_max is not None else None
 
         with ad1:
             st.markdown("**Sequence-STGNN & Kalman Filter**")
