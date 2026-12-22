@@ -9,7 +9,7 @@ used across Consoles 1, 2, and 3.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Tuple
 from zoneinfo import ZoneInfo
 
@@ -144,3 +144,132 @@ def describe_glucose_movement(roc_mmol_min: Optional[float]) -> Tuple[str, str, 
     if roc <= -ROC_SLOW_MIN:
         return "↘", "Falling slowly", f"falling slowly (about -{per_hr:.1f} mmol/L per hour)"
     return "→", "Stable", "showing minimal recent movement"
+
+
+def resolve_authoritative_meal_and_insulin_pk(
+    local_scope: Optional[Dict[str, Any]] = None,
+    active_tenant: Optional[str] = None,
+    now_utc: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """
+    Computes live NovoRapid IOB (U), live carbohydrate appearance rate (g/min),
+    remaining unabsorbed meal carbs (g), and today's total logged carbs (g in AEST)
+    directly from `MetabolicEventRecord` via `_compute_logged_novorapid_and_carbs_at`,
+    eliminating fragile `locals()` variable-name mismatches in dashboard.py.
+    """
+    import math
+    local_scope = local_scope or {}
+    now_ref = now_utc or datetime.now(timezone.utc)
+    now_naive_utc = now_ref.astimezone(timezone.utc).replace(tzinfo=None)
+    now_aest = now_ref.astimezone(AEST_TZ)
+    midnight_aest_utc = (
+        now_aest.replace(hour=0, minute=0, second=0, microsecond=0)
+        .astimezone(timezone.utc)
+        .replace(tzinfo=None)
+    )
+
+    # Fallback values from local_scope if DB query isn't reachable in unit tests
+    fallback_novo = 0.0
+    for nk in ("novo_iob", "ev_novo", "active_novo_iob", "iob_u", "logged_novo_iob"):
+        if local_scope.get(nk) is not None:
+            try:
+                fallback_novo = float(local_scope[nk])
+                break
+            except (TypeError, ValueError):
+                pass
+
+    fallback_carb = 0.0
+    for ck in (
+        "carb_rate",
+        "carb_app",
+        "carb_appearance",
+        "ev_carb",
+        "ev_carbs",
+        "logged_carb_rate",
+        "active_carb_rate",
+        "carb_g_min",
+    ):
+        if local_scope.get(ck) is not None:
+            try:
+                fallback_carb = float(local_scope[ck])
+                break
+            except (TypeError, ValueError):
+                pass
+
+    SessionLocal_cls = local_scope.get("SessionLocal")
+    if SessionLocal_cls is None:
+        try:
+            from app.database.sqlite import SessionLocal as SessionLocal_cls
+        except Exception:
+            SessionLocal_cls = None
+
+    if SessionLocal_cls is None:
+        return {
+            "novo_iob_u": fallback_novo,
+            "carb_rate_g_min": fallback_carb,
+            "remaining_carbs_g": 0.0,
+            "today_carbs_g": 0.0,
+            "today_meal_count": 0,
+            "source": "local_scope_fallback",
+        }
+
+    try:
+        from app.models.orm import MetabolicEventRecord
+        from app.ml.physion_inference import _compute_logged_novorapid_and_carbs_at
+
+        lookback_utc = min(midnight_aest_utc, now_naive_utc - timedelta(hours=12))
+        tenant = active_tenant or local_scope.get("active_tenant") or local_scope.get("tenant_id")
+
+        with SessionLocal_cls() as db:
+            q = db.query(MetabolicEventRecord).filter(MetabolicEventRecord.timestamp >= lookback_utc)
+            if tenant and hasattr(MetabolicEventRecord, "tenant_id"):
+                q = q.filter(MetabolicEventRecord.tenant_id == tenant)
+            recent_events = q.order_by(MetabolicEventRecord.timestamp.asc()).all()
+
+        # 1. Exact PK engine call used by PhysionGNNInferenceEngine
+        db_novo_u, db_carb_g_min = _compute_logged_novorapid_and_carbs_at(now_naive_utc, recent_events)
+
+        # 2. Compute remaining unabsorbed carbs (g) & today's AEST total carbs (g)
+        rem_carbs_g = 0.0
+        today_carbs_g = 0.0
+        today_meals = 0
+        tau_map = {"HIGH_GI": 26.0, "MEDIUM_GI": 42.0, "LOW_GI": 65.0}
+
+        for ev in recent_events:
+            cg = getattr(ev, "carbs_g", None)
+            if cg is None or float(cg) <= 0:
+                continue
+            cg_f = float(cg)
+            ev_ts = getattr(ev, "timestamp", None)
+            if ev_ts is None:
+                continue
+            ev_naive = ev_ts.astimezone(timezone.utc).replace(tzinfo=None) if ev_ts.tzinfo else ev_ts
+
+            if ev_naive >= midnight_aest_utc and ev_naive <= (now_naive_utc + timedelta(minutes=5)):
+                today_carbs_g += cg_f
+                today_meals += 1
+
+            dt_min = (now_naive_utc - ev_naive).total_seconds() / 60.0
+            if 0.0 <= dt_min <= 360.0:
+                gi_raw = str(getattr(ev, "glycemic_index_class", None) or "MEDIUM_GI").upper()
+                tau = tau_map.get(gi_raw, 42.0)
+                # Survival fraction of gamma(2, tau) gut absorption curve: (1 + dt/tau) * exp(-dt/tau)
+                rem_carbs_g += cg_f * (1.0 + dt_min / tau) * math.exp(-dt_min / tau)
+
+        return {
+            "novo_iob_u": float(db_novo_u),
+            "carb_rate_g_min": float(db_carb_g_min),
+            "remaining_carbs_g": float(rem_carbs_g),
+            "today_carbs_g": float(today_carbs_g),
+            "today_meal_count": int(today_meals),
+            "source": "database_pk",
+        }
+    except Exception:
+        return {
+            "novo_iob_u": fallback_novo,
+            "carb_rate_g_min": fallback_carb,
+            "remaining_carbs_g": 0.0,
+            "today_carbs_g": 0.0,
+            "today_meal_count": 0,
+            "source": "exception_fallback",
+        }

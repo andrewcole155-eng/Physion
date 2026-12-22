@@ -1559,19 +1559,13 @@ def render_human_centred_console1(
         unsafe_allow_html=True,
     )
 
-    novo_u = float(
-        local_scope.get("novo_iob")
-        or local_scope.get("ev_novo")
-        or local_scope.get("active_novo_iob")
-        or local_scope.get("iob_u")
-        or 0.0
-    )
-    carb_gm = float(
-        local_scope.get("carb_rate")
-        or local_scope.get("ev_carb")
-        or local_scope.get("active_carb_rate")
-        or 0.0
-    )
+    from app.dashboard.shared_interpretation import resolve_authoritative_meal_and_insulin_pk
+    _auth_pk = resolve_authoritative_meal_and_insulin_pk(local_scope=local_scope)
+    novo_u = float(_auth_pk["novo_iob_u"])
+    carb_gm = float(_auth_pk["carb_rate_g_min"])
+    rem_carbs_g = float(_auth_pk["remaining_carbs_g"])
+    today_carbs_g = float(_auth_pk["today_carbs_g"])
+    today_meals_n = int(_auth_pk["today_meal_count"])
     toujeo_r = float(local_scope.get("toujeo_r") or local_scope.get("toujeo_rate") or 0.48)
     levemir_r = float(local_scope.get("levemir_r") or local_scope.get("levemir_rate") or 0.05)
     total_bg_insulin = round(toujeo_r, 2) + round(levemir_r, 2)
@@ -1600,13 +1594,18 @@ def render_human_centred_console1(
             unsafe_allow_html=True,
         )
     with ic3:
-        carb_desc = "Active meal absorption estimated" if carb_gm >= 0.02 else "No active logged meal absorption"
+        if carb_gm >= 0.01 or rem_carbs_g >= 1.0:
+            carb_desc = f"~{rem_carbs_g:.0f} g still digesting · Today's logged total: {today_carbs_g:.0f} g ({today_meals_n} meal{'s' if today_meals_n != 1 else ''})"
+        elif today_meals_n > 0:
+            carb_desc = f"Earlier meals absorbed · Today's logged total: {today_carbs_g:.0f} g ({today_meals_n} meal{'s' if today_meals_n != 1 else ''})"
+        else:
+            carb_desc = "No logged meals recorded since midnight AEST"
         st.markdown(
             f"""
             <div class="hc-stat-card">
                 <div class="hc-stat-label">Estimated carbohydrate absorption <span title="Model estimate from logged meals">ⓘ</span></div>
                 <div class="hc-stat-val">{carb_gm:.2f} g/min</div>
-                <div class="hc-stat-sub"><strong>Source:</strong> Model estimate from logged meals ({carb_desc})</div>
+                <div class="hc-stat-sub"><strong>Source:</strong> {carb_desc}</div>
             </div>
             """,
             unsafe_allow_html=True,

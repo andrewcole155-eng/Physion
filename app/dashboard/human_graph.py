@@ -495,15 +495,23 @@ def build_and_audit_console3_snapshot(
                 )
             )
 
-    # Carb appearance (NODE-03)
+    # Carb appearance (NODE-03) — check local_scope aliases first, then authoritative MetabolicEventRecord PK
     carb_gm = 0.0
-    for ck in ("carb_rate", "ev_carb", "active_carb_rate"):
+    _found_scope_carb = False
+    for ck in ("carb_rate", "carb_app", "carb_appearance", "ev_carb", "ev_carbs", "logged_carb_rate", "active_carb_rate"):
         if local_scope.get(ck) is not None:
             try:
                 carb_gm = float(local_scope[ck])
+                _found_scope_carb = True
                 break
             except (TypeError, ValueError):
                 pass
+    if not _found_scope_carb and "SessionLocal" in local_scope:
+        from app.dashboard.shared_interpretation import resolve_authoritative_meal_and_insulin_pk
+        _c3_pk = resolve_authoritative_meal_and_insulin_pk(local_scope=local_scope, now_utc=now_ref)
+        carb_gm = float(_c3_pk["carb_rate_g_min"])
+        if pk_novo_u is None:
+            auth_novo_u = float(_c3_pk["novo_iob_u"])
 
     # Basal rates (NODE-05 Toujeo & NODE-06 Levemir)
     toujeo_r = float(local_scope.get("toujeo_r") or local_scope.get("toujeo_rate") or 0.43)
