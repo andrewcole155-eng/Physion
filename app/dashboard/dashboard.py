@@ -48,6 +48,7 @@ from app.ingestion.adapters.librelinkup_bridge import LibreLinkUpBridge
 from app.ingestion.adapters.libreview_importer import import_libreview_csv
 from app.ingestion.consumer import process_decoded_envelope
 from app.dashboard.human_console import render_human_centred_console1
+from app.dashboard.human_agp import render_human_centred_agp_console2
 from app.ml.physion_inference import (
     PhysionGNNInferenceEngine,
     _compute_logged_novorapid_and_carbs_at,
@@ -677,91 +678,10 @@ if workspace.startswith("1."):
 # 2. AGP PERCENTILE RIBBONS & ROBUST VARIABILITY
 # ==============================================================================
 elif workspace.startswith("2."):
-    st.markdown("### Ambulatory Glucose Profile (AGP) — 24-Hour AEST Median, IQR & 10th–90th Ribbons")
-    if cgm_df.empty:
-        st.info("No CGM readings available yet.")
-    else:
-        metrics = compute_glycemic_summary_metrics(cgm_df["glucose_mmol"])
-        agp_df = compute_agp_percentile_ribbons(
-            cgm_df, bin_minutes=30, tz_offset_hours=10, include_empty_slots=True
-        )
-
-        r1, r2, r3, r4, r5, r6 = st.columns(6)
-        r1.metric("Median (p50)", f"{metrics['median_mmol']:.2f} mmol/L", f"Mean {metrics['mean_mmol']:.2f}", delta_color="off")
-        r2.metric("Tukey's Trimean", f"{metrics['trimean_mmol']:.2f} mmol/L", f"10% Trimmed {metrics['trimmed_mean_mmol']:.2f}", delta_color="off")
-        r3.metric("IQR (25th–75th)", f"{metrics['p25_mmol']:.2f}–{metrics['p75_mmol']:.2f}", f"Span {metrics['iqr_mmol']:.2f} mmol/L", delta_color="off")
-        r4.metric("10th–90th Span", f"{metrics['p10_mmol']:.2f}–{metrics['p90_mmol']:.2f}", f"n = {metrics['sample_count']} ticks", delta_color="off")
-        r5.metric("CV% & MAGE", f"{metrics['cv_pct']:.1f}%", f"MAGE {metrics['mage_mmol']:.2f} mmol/L", delta_color="off")
-        r6.metric("Est. GMI", f"{metrics['gmi_pct']:.2f}%", "Research indicator only", delta_color="off")
-
-        col_agp, col_tir = st.columns([1.65, 0.75])
-        with col_agp:
-            fig_agp = go.Figure()
-            fig_agp.add_hrect(y0=3.9, y1=10.0, fillcolor="rgba(0, 200, 83, 0.08)", line_width=0)
-            fig_agp.add_hline(y=3.9, line_dash="dash", line_color="#ff5252")
-            fig_agp.add_hline(y=10.0, line_dash="dash", line_color="#ffb300")
-
-            fig_agp.add_trace(go.Scatter(x=agp_df["slot_label"], y=agp_df["p90"], mode="lines", line=dict(width=0), connectgaps=False, showlegend=False))
-            fig_agp.add_trace(
-                go.Scatter(
-                    x=agp_df["slot_label"],
-                    y=agp_df["p10"],
-                    mode="lines",
-                    fill="tonexty",
-                    fillcolor="rgba(41, 182, 246, 0.16)",
-                    line=dict(width=0),
-                    connectgaps=False,
-                    name="10th–90th Percentile Band",
-                )
-            )
-            fig_agp.add_trace(go.Scatter(x=agp_df["slot_label"], y=agp_df["p75"], mode="lines", line=dict(width=0), connectgaps=False, showlegend=False))
-            fig_agp.add_trace(
-                go.Scatter(
-                    x=agp_df["slot_label"],
-                    y=agp_df["p25"],
-                    mode="lines",
-                    fill="tonexty",
-                    fillcolor="rgba(41, 182, 246, 0.38)",
-                    line=dict(width=0),
-                    connectgaps=False,
-                    name="25th–75th IQR Band",
-                )
-            )
-            fig_agp.add_trace(
-                go.Scatter(
-                    x=agp_df["slot_label"],
-                    y=agp_df["p50"],
-                    mode="lines+markers",
-                    line=dict(color="#00e5ff", width=3),
-                    connectgaps=False,
-                    name="50th Percentile (Median)",
-                )
-            )
-            fig_agp.update_layout(
-                xaxis_title="Time of Day (Fixed 24-Hour AEST Clock: 00:00 → 23:30)",
-                yaxis_title="Glucose (mmol/L)",
-                height=400,
-                margin=dict(l=10, r=10, t=20, b=10),
-                legend=dict(orientation="h", y=1.08),
-            )
-            st.plotly_chart(fig_agp, width="stretch")
-
-        with col_tir:
-            st.markdown("#### AU Clinical Range Breakdown")
-            tir_rows = [
-                ("Urgent Low (<3.0 mmol/L)", metrics["tbr_level2_urgent_pct"]),
-                ("Low (3.0–<3.9 mmol/L)", metrics["tbr_level1_pct"]),
-                ("Target Range (3.9–10.0 mmol/L)", metrics["tir_pct"]),
-                ("Tight Range (3.9–7.8 mmol/L)", metrics["tight_tir_pct"]),
-                ("Elevated (>10.0–13.9 mmol/L)", metrics["tar_level1_pct"]),
-                ("High (>13.9 mmol/L)", metrics["tar_level2_severe_pct"]),
-            ]
-            st.dataframe(pd.DataFrame(tir_rows, columns=["Glycemic Band", "Time (%)"]), width="stretch", hide_index=True)
-
-        st.markdown("#### Rolling Robust MAD Z-Score Excursion Detector (AEST)")
-        st.line_chart(cgm_df.tail(300), x="local_aest", y="robust_z", height=200)
-
-
+    render_human_centred_agp_console2(
+        cgm_df=cgm_df,
+        local_scope=dict(locals()),
+    )
 # ==============================================================================
 # 3. 8-NODE CAUSAL GRAPH, 3-INSULIN PK & FITBIT VERSA READINESS
 # ==============================================================================
