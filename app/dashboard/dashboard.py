@@ -6,6 +6,13 @@ STRICTLY FOR PERSONAL TELEMETRY & EXPLORATORY DATA ANALYSIS RESEARCH — NON-CLI
 import hashlib
 import inspect
 import os
+
+# Keep CPU burst footprint tiny on shared Streamlit Community Cloud containers
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
+
 import sys
 import time
 from datetime import datetime, timezone
@@ -60,6 +67,10 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
+@st.cache_resource
+def get_cached_stgnn_engine() -> PhysionGNNInferenceEngine:
+    return PhysionGNNInferenceEngine()
+
 ARROW_GLYPHS: Dict[str, str] = {
     "FALLING_QUICKLY": "↓↓",
     "FALLING": "↘",
@@ -76,7 +87,7 @@ def get_local_gnn_engine(engine_version: str = "v3.0-8node") -> PhysionGNNInfere
     init_db_tables()
     with SessionLocal() as db:
         seed_physion_profiles_to_db(db)
-    return PhysionGNNInferenceEngine()
+    return get_cached_stgnn_engine()
 
 
 def safe_gnn_predict(engine: PhysionGNNInferenceEngine, db, tenant_id: str, prefer_real_cgm: bool) -> dict:
