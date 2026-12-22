@@ -71,6 +71,161 @@ st.set_page_config(
 def get_cached_stgnn_engine() -> PhysionGNNInferenceEngine:
     return PhysionGNNInferenceEngine()
 
+
+def render_console1_mrv_summary(
+    latest_row,
+    cgm_df,
+    wear_h: float,
+    gnn_pred: dict,
+    corr: dict,
+    local_scope: dict,
+) -> None:
+    """Deterministic zero-LLM Monitor / Report / Verify (MRV) briefing for Console 1."""
+    import pandas as pd
+
+    g_now = float(latest_row.get("glucose_mmol") or 5.5)
+    roc_min = float(
+        local_scope.get("kalman_roc")
+        or local_scope.get("roc_val")
+        or latest_row.get("kalman_roc")
+        or latest_row.get("rate_of_change_mmol_min")
+        or 0.0
+    )
+    novo_u = float(
+        local_scope.get("novo_iob")
+        or local_scope.get("ev_novo")
+        or local_scope.get("active_novo_iob")
+        or local_scope.get("iob_u")
+        or 0.0
+    )
+    carb_gm = float(
+        local_scope.get("carb_rate")
+        or local_scope.get("ev_carb")
+        or local_scope.get("active_carb_rate")
+        or 0.0
+    )
+    toujeo_r = float(local_scope.get("toujeo_r") or local_scope.get("toujeo_rate") or 0.48)
+    levemir_r = float(local_scope.get("levemir_r") or local_scope.get("levemir_rate") or 0.05)
+
+    g_series = pd.to_numeric(cgm_df["glucose_mmol"], errors="coerce").dropna()
+    n_pts = int(len(g_series))
+    if n_pts > 0:
+        tir_pct = float(((g_series >= 3.9) & (g_series <= 10.0)).mean() * 100.0)
+        tbr_pct = float((g_series < 3.9).mean() * 100.0)
+        urg_low_pct = float((g_series < 3.0).mean() * 100.0)
+        tar_pct = float((g_series > 10.0).mean() * 100.0)
+        mean_g = float(g_series.mean())
+        cv_pct = float((g_series.std(ddof=0) / mean_g) * 100.0) if mean_g > 0 else 0.0
+        med_g = float(g_series.median())
+    else:
+        tir_pct = tbr_pct = urg_low_pct = tar_pct = cv_pct = 0.0
+        med_g = g_now
+
+    pred_state = str(
+        gnn_pred.get("predicted_class")
+        or gnn_pred.get("predicted_state")
+        or corr.get("classification")
+        or "EUGLYCEMIC_STABLE"
+    )
+    forecasts = gnn_pred.get("forecasts") or {}
+    f30 = forecasts.get("30m") or {}
+    f60 = forecasts.get("60m") or {}
+    p10_30 = float(f30.get("p10", g_now))
+    p50_30 = float(f30.get("p50", g_now))
+    p50_60 = float(f60.get("p50", p50_30))
+    p90_60 = float(f60.get("p90", g_now))
+
+    if "local_aest" in cgm_df.columns and len(cgm_df) >= 2:
+        span_days = max(
+            0.1,
+            (cgm_df["local_aest"].max() - cgm_df["local_aest"].min()).total_seconds() / 86400.0,
+        )
+    else:
+        span_days = max(0.1, n_pts / 1440.0)
+
+    maturity_note = (
+        f"Preliminary ({span_days:.1f}d / 14d consensus window, n={n_pts})"
+        if span_days < 14.0
+        else f"Consensus Window Met ({span_days:.1f}d, n={n_pts})"
+    )
+
+    wear_days = wear_h / 24.0
+    roc_hr = roc_min * 60.0
+
+    headline = (
+        f"**Seq-STGNN State:** `{pred_state}` | **Current:** `{g_now:.2f} mmol/L` "
+        f"(`{roc_min:+.3f}/min` · `{roc_hr:+.1f} mmol/L/hr`) → "
+        f"**+30m / +60m Median:** `{p50_30:.2f}` / `{p50_60:.2f} mmol/L` "
+        f"(30m p10 floor `{p10_30:.2f}` · 60m p90 ceiling `{p90_60:.2f}`) | "
+        f"**Active PK:** NovoRapid `{novo_u:.2f} U` IOB · Carb `{carb_gm:.2f} g/m` · "
+        f"Basal `{toujeo_r + levemir_r:.2f} U/hr`."
+    )
+
+    monitor_bullets = []
+    if g_now < 4.2 or p10_30 < 3.9 or pred_state == "IMPENDING_HYPO_30M":
+        monitor_bullets.append(
+            f"**Low-Floor Watch:** +30m p10 lower bound reaches `{p10_30:.2f} mmol/L` with `{novo_u:.2f} U` active NovoRapid IOB — watch 15-minute velocity closely relative to `3.9 mmol/L`."
+        )
+    elif g_now > 10.0 or p90_60 > 10.0 or pred_state in ("POSTPRANDIAL_SPIKE", "DAWN_PHENOMENON"):
+        monitor_bullets.append(
+            f"**Excursion Clearance (`{pred_state}`):** Track whether active NovoRapid (`{novo_u:.2f} U` IOB) and `{toujeo_r + levemir_r:.2f} U/hr` basal bend the +60m trajectory (`{p50_60:.2f} mmol/L`, p90 `{p90_60:.2f}`) back inside `3.9–10.0 mmol/L`."
+        )
+    else:
+        monitor_bullets.append(
+            f"**In-Range Trajectory:** Current reading and +30m/+60m medians (`{p50_30:.2f}` / `{p50_60:.2f} mmol/L`) sit inside `3.9–10.0 mmol/L`; continue passive 60-second telemetry tracking."
+        )
+    if wear_days >= 13.5:
+        monitor_bullets.append(
+            f"**Sensor Lifecycle (`Day {wear_days:.1f}/15`):** `{max(0.0, 360.0 - wear_h):.1f}h` remaining on Libre 2 Plus — stage replacement sensor soon."
+        )
+
+    tir_gap = 70.0 - tir_pct
+    tir_status = f"`{tir_gap:.1f}%` below >70% target" if tir_gap > 0 else "meeting >70% target"
+    cv_status = "within ≤36% target" if cv_pct <= 36.0 else f"`{cv_pct - 36.0:.1f}%` above ≤36% target"
+    report_bullets = [
+        f"**Scorecard (`{maturity_note}`):** TIR `{tir_pct:.1f}%` ({tir_status}), Median `{med_g:.2f} mmol/L`, TBR <3.9 `{tbr_pct:.1f}%` (<3.0 `{urg_low_pct:.1f}%`), TAR >10.0 `{tar_pct:.1f}%`, CV `{cv_pct:.1f}%` ({cv_status})."
+    ]
+    if pred_state == "POSTPRANDIAL_SPIKE" and carb_gm <= 0.001 and novo_u <= 0.05:
+        report_bullets.append(
+            "**Event Log Gap Check:** Postprandial pattern detected with `0.00 g/m` carbs and `0.00 U` NovoRapid active — log any recent meal or bolus in the Event Logger to calibrate NODE-03/NODE-04."
+        )
+    else:
+        report_bullets.append(
+            "**PK Audit Trail:** Keep recording meals (grams + GI class), NovoRapid doses, and any deviation from the `20:15 AEST` Toujeo/Levemir basal schedule."
+        )
+
+    verify_bullets = []
+    if pred_state == "SENSOR_COMPRESSION_ARTIFACT":
+        verify_bullets.append(
+            "**Compression Artifact Check:** Drop profile matches localized pressure on sensor site — relieve pressure and confirm with a capillary BGL check if needed."
+        )
+    elif abs(roc_min) >= 0.10 or g_now < 3.9 or g_now > 13.9:
+        verify_bullets.append(
+            f"**Fick Lag Verification:** Elevated velocity (`{roc_min:+.3f}/min`) or out-of-range reading amplifies the ~8-min vascular-to-ISF lag (NODE-02→NODE-01) — verify with a capillary BGL reading before acting on point values."
+        )
+    else:
+        verify_bullets.append(
+            "**Pipeline & Twin Provenance:** NODE-01 physical LibreLinkUp stream synced via Neon Postgres; note NODE-07 (Fitbit Versa HR/HRV/METs) currently reflects simulated digital-twin values."
+        )
+
+    with st.container(border=True):
+        st.markdown("##### 🧠 AI Telemetry Briefing — Monitor · Report · Verify (MRV)")
+        st.markdown(headline)
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            st.markdown("**1. MONITOR (Next 15–60m)**")
+            for b in monitor_bullets:
+                st.markdown(f"- {b}")
+        with c2:
+            st.markdown("**2. REPORT (Scorecard & Logs)**")
+            for b in report_bullets:
+                st.markdown(f"- {b}")
+        with c3:
+            st.markdown("**3. VERIFY (Sensor & Data QA)**")
+            for b in verify_bullets:
+                st.markdown(f"- {b}")
+
+
 ARROW_GLYPHS: Dict[str, str] = {
     "FALLING_QUICKLY": "↓↓",
     "FALLING": "↘",
@@ -435,7 +590,18 @@ if workspace.startswith("1."):
         elif cls_name in ("POSTPRANDIAL_SPIKE", "DAWN_PHENOMENON"):
             st.info(f"📈 **METABOLIC EXCURSION ({cls_name}):** {corr['summary']}")
         else:
-            st.success(f"✅ **EUGLYCEMIC HOMEOSTASIS:** {corr['summary']}")
+            _live_novo = float(locals().get("novo_iob") or locals().get("ev_novo") or locals().get("active_novo_iob") or 0.0)
+            _summary_txt = str(corr["summary"]).replace("NovoRapid 0.0U", f"NovoRapid {_live_novo:.2f}U") if _live_novo > 0 else corr["summary"]
+            st.success(f"✅ **EUGLYCEMIC HOMEOSTASIS:** {_summary_txt}")
+
+        render_console1_mrv_summary(
+            latest_row=latest,
+            cgm_df=cgm_df,
+            wear_h=wear_h,
+            gnn_pred=gnn_pred,
+            corr=corr,
+            local_scope=dict(locals()),
+        )
 
         recent_df = cgm_df
         fig = go.Figure()
