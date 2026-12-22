@@ -50,6 +50,7 @@ from app.ingestion.consumer import process_decoded_envelope
 from app.dashboard.human_console import render_human_centred_console1
 from app.dashboard.human_agp import render_human_centred_agp_console2
 from app.dashboard.human_graph import render_human_centred_graph_console3
+from app.dashboard.human_workbench import render_human_centred_workbench_console4
 from app.ml.physion_inference import (
     PhysionGNNInferenceEngine,
     _compute_logged_novorapid_and_carbs_at,
@@ -710,64 +711,16 @@ elif workspace.startswith("3."):
 # 4. LIBRE 2 PLUS INGESTION & DIGITAL TWIN WORKBENCH
 # ==============================================================================
 elif workspace.startswith("4."):
-    st.markdown("### FreeStyle Libre 2 Plus Ingestion Hub & 8-Node Digital Twin Workbench")
-    col_ing, col_sim = st.columns(2)
-
-    with col_ing:
-        st.markdown("#### 1. LibreView Historical CSV Batch Importer (AU `mmol/L` & `mg/dL`)")
-        uploaded = st.file_uploader("Upload LibreView CSV Export", type=["csv"])
-        if uploaded is not None and st.button("📥 Import LibreView CSV into Physion SQLite", type="primary"):
-            csv_str = uploaded.getvalue().decode("utf-8-sig")
-            with SessionLocal() as db:
-                stats = import_libreview_csv(db, csv_str, tenant_id=active_tenant)
-            st.success(
-                f"Imported `{stats['glucose_imported']}` glucose readings & `{stats['events_imported']}` events "
-                f"(`{stats['duplicates_skipped']}` duplicates skipped)."
-            )
-
-        st.divider()
-        st.markdown("#### 2. Live LibreLinkUp Follower Poll (`1 Real + 7 PK/Fitbit Nodes`)")
-        if st.button("🔄 Poll LibreLinkUp Follower API Once"):
-            try:
-                bridge = LibreLinkUpBridge(tenant_id=active_tenant, twin=get_twin_instance())
-                res = bridge.poll_once()
-                with SessionLocal() as db:
-                    for b_obs in res["backfill_observations"]:
-                        process_decoded_envelope(
-                            db, None, {"envelope_type": "observation", "payload": b_obs.model_dump(mode="json")}
-                        )
-                    if res["hybrid_10_node_batch"]:
-                        process_decoded_envelope(
-                            db,
-                            None,
-                            {
-                                "envelope_type": "telemetry_batch",
-                                "payload": {"telemetry": [p.model_dump(mode="json") for p in res["hybrid_10_node_batch"]]},
-                            },
-                        )
-                st.success(f"Polled sensor `{res['sensor_serial']}` cleanly.")
-            except Exception as exc:
-                st.error(f"LibreLinkUp poll error: {exc}")
-
-    with col_sim:
-        st.markdown("#### 3. Sandbox Perturbation Simulator *(Filter = `SIMULATED` or `ALL`)*")
-        carbs = st.slider("Meal Carbohydrates (grams)", 0, 120, 50, 5)
-        gi_cls = st.selectbox("Glycemic Index Class", ["LOW_GI", "MEDIUM_GI", "HIGH_GI"], index=1)
-        novo_u = st.number_input("NovoRapid Bolus (U, default 1U:10g)", 0.0, 30.0, round(carbs / 10.0, 1), 0.5)
-        ex_mets = st.slider("Fitbit Versa Workout Activity (METs)", 1.0, 12.0, 1.0, 0.5)
-        sim_mins = st.slider("Advance Digital Twin Clock (minutes)", 5, 240, 90, 5)
-
-        if st.button("🧪 Execute 8-Node Sandbox Run", type="primary", width="stretch"):
-            twin = get_twin_instance()
-            if carbs > 0 or novo_u > 0:
-                twin.ingest_meal(float(carbs), gi_cls, accompanying_insulin_u=float(novo_u))
-            if ex_mets > 1.2:
-                twin.trigger_exercise(float(ex_mets), duration_minutes=min(45.0, float(sim_mins)))
-            run_twin_minutes(int(sim_mins))
-            st.success(f"Simulated {sim_mins}m across NODE-01..NODE-08.")
-            st.rerun()
-
-
+    _c4_scope = dict(locals())
+    render_human_centred_workbench_console4(
+        cgm_df=_c4_scope.get('cgm_df'),
+        SessionLocal=SessionLocal,
+        import_libreview_csv_fn=import_libreview_csv,
+        LibreLinkUpBridge_cls=LibreLinkUpBridge,
+        active_tenant=_c4_scope.get('active_tenant', 'DEMO-ORG'),
+        vault_stats=_c4_scope.get('_vault') or {},
+        local_scope=_c4_scope,
+    )
 # ==============================================================================
 # 5. DUAL-UNIT EXPORT & METABOLIC EVENT LOG
 # ==============================================================================
