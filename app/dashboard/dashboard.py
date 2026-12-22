@@ -687,13 +687,24 @@ elif workspace.startswith("2."):
 # 3. 8-NODE CAUSAL GRAPH, 3-INSULIN PK & FITBIT VERSA READINESS
 # ==============================================================================
 elif workspace.startswith("3."):
+    _c3_scope = dict(locals())
+    _c3_df = _c3_scope.get('cgm_df')
+    _c3_latest = _c3_scope.get('latest')
+    if _c3_latest is None and _c3_df is not None and not _c3_df.empty:
+        _c3_latest = _c3_df.iloc[-1]
+    _c3_wear_h = float(_c3_scope.get('wear_h') or (_c3_latest.get('sensor_wear_hours', 0.0) if hasattr(_c3_latest, 'get') else 0.0) or 0.0)
+    _c3_gnn = _c3_scope.get('gnn_pred')
+    if _c3_gnn is None and 'safe_gnn_predict' in _c3_scope and 'gnn_engine' in _c3_scope:
+        with SessionLocal() as _c3_db:
+            _c3_gnn = safe_gnn_predict(_c3_scope['gnn_engine'], _c3_db, _c3_scope.get('active_tenant', 'DEMO-ORG'), _c3_scope.get('prefer_real_cgm', True))
+    _c3_corr = _c3_scope.get('corr') or {}
     render_human_centred_graph_console3(
-        latest_row=latest,
-        cgm_df=cgm_df,
-        wear_h=wear_h,
-        gnn_pred=gnn_pred,
-        corr=corr,
-        local_scope=dict(locals()),
+        latest_row=_c3_latest,
+        cgm_df=_c3_df,
+        wear_h=_c3_wear_h,
+        gnn_pred=_c3_gnn or {},
+        corr=_c3_corr,
+        local_scope=_c3_scope,
     )
 # ==============================================================================
 # 4. LIBRE 2 PLUS INGESTION & DIGITAL TWIN WORKBENCH
