@@ -521,29 +521,69 @@ with st.sidebar.expander("💉 Log NovoRapid Only", expanded=False):
         st.sidebar.success(f"Logged {sb_novo_only:.1f}U NovoRapid.")
         st.rerun()
 
-if st.sidebar.button("💉 Confirm 8:15 PM Basal (14U Toujeo + 3U Levemir)", width="stretch"):
-    now_iso = datetime.now(timezone.utc).isoformat()
-    with SessionLocal() as db:
-        for brand, units in [("TOUJEO", settings.TOUJEO_DAILY_UNITS), ("LEVEMIR", settings.LEVEMIR_DAILY_UNITS)]:
-            uid = f"{brand}-" + hashlib.sha1(f"{now_iso}|{brand}".encode()).hexdigest()[:10]
-            process_decoded_envelope(
-                db,
-                None,
-                {
-                    "envelope_type": "metabolic_event",
-                    "payload": {
-                        "event_uid": uid,
-                        "timestamp": now_iso,
-                        "event_type": "INSULIN_LOG",
-                        "insulin_units": units,
-                        "insulin_kind": "BASAL",
-                        "insulin_brand": brand,
-                        "notes": "20:15 AEST nightly basal logged",
-                    },
-                },
-            )
-    st.sidebar.success("Logged 14U Toujeo + 3U Levemir.")
-    st.rerun()
+with st.sidebar.expander("💉 Confirm 8:15 PM Basal (14U Toujeo + 3U Levemir)", expanded=False):
+    st.caption("Two-step confirmation prevents accidental early logging.")
+    sb_toujeo_u = st.number_input(
+        "Toujeo (U)",
+        min_value=0.0,
+        max_value=80.0,
+        value=float(settings.TOUJEO_DAILY_UNITS),
+        step=0.5,
+        key="sb_basal_toujeo_u",
+    )
+    sb_levemir_u = st.number_input(
+        "Levemir (U)",
+        min_value=0.0,
+        max_value=60.0,
+        value=float(settings.LEVEMIR_DAILY_UNITS),
+        step=0.5,
+        key="sb_basal_levemir_u",
+    )
+    sb_basal_mins_ago = st.number_input(
+        "Minutes ago (0 = just now)",
+        min_value=0,
+        max_value=360,
+        value=0,
+        step=5,
+        key="sb_basal_mins_ago",
+    )
+    sb_basal_ack = st.checkbox(
+        "Confirm basal doses have been administered",
+        value=False,
+        key="sb_basal_confirm_chk",
+    )
+    if st.button(
+        "💾 Record Nightly Basal Doses",
+        width="stretch",
+        disabled=not sb_basal_ack,
+        key="sb_btn_confirm_basal",
+    ):
+        ev_dt = datetime.now(timezone.utc) - timedelta(minutes=int(sb_basal_mins_ago))
+        now_iso = ev_dt.isoformat()
+        logged_parts = []
+        with SessionLocal() as db:
+            for brand, units in [("TOUJEO", sb_toujeo_u), ("LEVEMIR", sb_levemir_u)]:
+                if units and float(units) > 0:
+                    uid = f"{brand}-" + hashlib.sha1(f"{now_iso}|{brand}|{units}".encode()).hexdigest()[:10]
+                    process_decoded_envelope(
+                        db,
+                        None,
+                        {
+                            "envelope_type": "metabolic_event",
+                            "payload": {
+                                "event_uid": uid,
+                                "timestamp": now_iso,
+                                "event_type": "INSULIN_LOG",
+                                "insulin_units": float(units),
+                                "insulin_kind": "BASAL",
+                                "insulin_brand": brand,
+                                "notes": f"Confirmed nightly {brand.title()} basal ({units:.1f}U)",
+                            },
+                        },
+                    )
+                    logged_parts.append(f"{units:.1f}U {brand.title()}")
+        st.sidebar.success("Logged basal: " + " + ".join(logged_parts) if logged_parts else "No basal units > 0 selected.")
+        st.rerun()
 
 with st.sidebar.expander("🗑️ Undo / Delete Recent Logs", expanded=False):
     from sqlalchemy import desc as _sb_desc
