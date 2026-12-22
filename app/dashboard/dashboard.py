@@ -545,6 +545,44 @@ if st.sidebar.button("💉 Confirm 8:15 PM Basal (14U Toujeo + 3U Levemir)", wid
     st.sidebar.success("Logged 14U Toujeo + 3U Levemir.")
     st.rerun()
 
+with st.sidebar.expander("🗑️ Undo / Delete Recent Logs", expanded=False):
+    from sqlalchemy import desc as _sb_desc
+    from zoneinfo import ZoneInfo as _sb_ZI
+    from app.models.orm import MetabolicEventRecord as _SBEventRec
+    with SessionLocal() as _udb:
+        _recent_evs = (
+            _udb.query(_SBEventRec)
+            .order_by(_sb_desc(_SBEventRec.timestamp), _sb_desc(_SBEventRec.id))
+            .limit(6)
+            .all()
+        )
+        _ev_choices = {}
+        for _ev in _recent_evs:
+            _ts = _ev.timestamp
+            _ts_utc = _ts.replace(tzinfo=timezone.utc) if _ts.tzinfo is None else _ts.astimezone(timezone.utc)
+            _ts_str = _ts_utc.astimezone(_sb_ZI("Australia/Brisbane")).strftime("%-I:%M %p (%d %b)")
+            if _ev.carbs_g and float(_ev.carbs_g) > 0:
+                _desc = f"{_ev.carbs_g:.0f}g Carbs ({_ev.glycemic_index_class or 'MEAL'})"
+            else:
+                _desc = f"{_ev.insulin_brand or _ev.insulin_kind or 'INSULIN'} {_ev.insulin_units or 0:.1f}U"
+            _ev_choices[f"#{_ev.id} · {_ts_str} — {_desc}"] = _ev.id
+    if not _ev_choices:
+        st.caption("No logged events found.")
+    else:
+        _sel_labels = st.multiselect(
+            "Select accidental entry(s) to remove:",
+            options=list(_ev_choices.keys()),
+            key="sb_undo_event_multiselect",
+        )
+        if _sel_labels and st.button("🗑️ Delete Selected Entry(s)", width="stretch", key="sb_btn_delete_evs"):
+            _ids_to_del = [_ev_choices[_lbl] for _lbl in _sel_labels]
+            with SessionLocal() as _ddb:
+                _ddb.query(_SBEventRec).filter(_SBEventRec.id.in_(_ids_to_del)).delete(synchronize_session=False)
+                _ddb.commit()
+            st.sidebar.success(f"Removed {len(_ids_to_del)} entry(s) from database.")
+            st.rerun()
+
+
 st.caption(
     f"🛡️ **{settings.RESEARCH_DISCLAIMER}** | Primary Units: **mmol/L** (AU Target `3.9–10.0 mmol/L`) | "
     f"Nightly Basal Schedule: **20:15 AEST (`14U` Toujeo + `3U` Levemir)**"
