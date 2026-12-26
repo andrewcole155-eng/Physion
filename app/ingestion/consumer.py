@@ -49,6 +49,24 @@ def _enum_str(val):
 
 def _persist_telemetry_payload(db: Session, payload: TelemetryPayload) -> TelemetryRecord:
     ts = datetime.fromisoformat(payload.timestamp.replace("Z", "+00:00"))
+    rec_src = _enum_str(payload.record_source)
+    origin_str = _enum_str(payload.data_origin)
+
+    # Guard physical NODE-01 CGM rows against duplicate timestamp+source insertion across backfill overlaps
+    if payload.node_id == "NODE-01" and origin_str in ("PHYSICAL", "HISTORICAL_IMPORT"):
+        existing_tel = (
+            db.query(TelemetryRecord)
+            .filter(
+                TelemetryRecord.tenant_id == payload.tenant_id,
+                TelemetryRecord.node_id == "NODE-01",
+                TelemetryRecord.record_source == rec_src,
+                TelemetryRecord.timestamp == ts,
+            )
+            .first()
+        )
+        if existing_tel is not None:
+            return existing_tel
+
     rec = TelemetryRecord(
         tenant_id=payload.tenant_id,
         project_id=payload.project_id,
@@ -103,11 +121,11 @@ def _persist_telemetry_payload(db: Session, payload: TelemetryPayload) -> Teleme
         y=payload.y,
         z=payload.z,
         is_simulated=bool(payload.is_simulated),
-        record_source=_enum_str(payload.record_source),
+        record_source=rec_src,
         measurement_uncertainty=payload.measurement_uncertainty,
         quality_flag=_enum_str(payload.quality_flag),
         sensor_status=_enum_str(payload.sensor_status),
-        data_origin=_enum_str(payload.data_origin),
+        data_origin=origin_str,
         source_id=payload.source_id,
         simulation_state=payload.simulation_state,
     )
@@ -194,6 +212,17 @@ def ingest_standardized_observation(db: Session, raw_obs_dict: dict) -> bool:
     return True
 
 
+def _safe_commit(db: Session) -> bool:
+    """Commits cleanly on PostgreSQL & SQLite, rolling back cleanly if a concurrent unique constraint fires."""
+    try:
+        db.commit()
+        return True
+    except IntegrityError:
+        db.rollback()
+        logger.debug("Skipped duplicate envelope record on PostgreSQL/SQLite IntegrityError.")
+        return False
+
+
 def process_decoded_envelope(db: Session, neo4j_driver, raw_json: dict):
     envelope_type = raw_json.get("envelope_type")
     tenant_id = "DEMO-ORG"
@@ -255,11 +284,11 @@ def process_decoded_envelope(db: Session, neo4j_driver, raw_json: dict):
                     data_origin=fp.data_origin.value,
                 )
             )
-        db.commit()
+        _safe_commit(db)
 
     elif envelope_type == "metabolic_event":
         _persist_metabolic_event(db, MetabolicEventPayload(**raw_json["payload"]))
-        db.commit()
+        _safe_commit(db)
         return
 
     elif envelope_type == "observation":
@@ -269,7 +298,8 @@ def process_decoded_envelope(db: Session, neo4j_driver, raw_json: dict):
         inserted = ingest_standardized_observation(db, obs_dict)
         if not inserted:
             return
-        db.commit()
+        if not _safe_commit(db):
+            return
 
     else:
         payload_dict = raw_json["payload"] if envelope_type == "telemetry" else raw_json
@@ -277,7 +307,7 @@ def process_decoded_envelope(db: Session, neo4j_driver, raw_json: dict):
         tenant_id = tp.tenant_id
         project_id = tp.project_id
         _persist_telemetry_payload(db, tp)
-        db.commit()
+        _safe_commit(db)
 
     if neo4j_driver is not None:
         detector = AnomalyDetector(db, tenant_id=tenant_id)

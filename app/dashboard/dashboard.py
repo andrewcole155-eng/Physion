@@ -244,9 +244,12 @@ SLEEP_STAGE_LABELS: Dict[int, str] = {0: "Awake", 1: "REM", 2: "Light", 3: "Deep
 
 @st.cache_resource
 def get_local_gnn_engine(engine_version: str = "v3.0-8node") -> PhysionGNNInferenceEngine:
-    init_db_tables()
-    with SessionLocal() as db:
-        seed_physion_profiles_to_db(db)
+    try:
+        init_db_tables()
+        with SessionLocal() as db:
+            seed_physion_profiles_to_db(db)
+    except Exception as db_boot_exc:
+        st.warning(f"Database initializing or temporarily unreachable: {type(db_boot_exc).__name__}")
     return get_cached_stgnn_engine()
 
 
@@ -283,6 +286,7 @@ def run_twin_minutes(minutes: int) -> None:
             )
 
 
+@st.cache_data(ttl=30, show_spinner=False)
 def load_cgm_dataframe(tenant_id: str, limit: int = 2880, origin_filter: str = "REAL_ONLY") -> pd.DataFrame:
     with SessionLocal() as db:
         q = db.query(TelemetryRecord).filter(
@@ -328,11 +332,12 @@ def load_cgm_dataframe(tenant_id: str, limit: int = 2880, origin_filter: str = "
     return df
 
 
+@st.cache_data(ttl=30, show_spinner=False)
 def load_latest_8_nodes(tenant_id: str) -> Dict[str, dict]:
     snap: Dict[str, dict] = {}
     now_utc = datetime.now(timezone.utc)
     with SessionLocal() as db:
-        recent_events = db.query(MetabolicEventRecord).filter_by(tenant_id=tenant_id).all()
+        recent_events = db.query(MetabolicEventRecord).filter(MetabolicEventRecord.timestamp >= (now_utc - timedelta(hours=24))).all()
         ev_novo, ev_carb = _compute_logged_novorapid_and_carbs_at(now_utc, recent_events)
         toujeo_r, levemir_r = compute_scheduled_basal_rates_u_hr(
             now_utc,
@@ -475,7 +480,7 @@ with st.sidebar.expander("🍽️ Log Carbs + NovoRapid (1U : 10g)", expanded=Fa
                     },
                 )
         st.sidebar.success(f"Logged {sb_carbs:.0f}g + {sb_novo:.1f}U NovoRapid.")
-        st.rerun()
+        st.cache_data.clear(); st.rerun()
 
 with st.sidebar.expander("💉 Log NovoRapid Only", expanded=False):
     sb_novo_only = st.number_input(
@@ -523,7 +528,7 @@ with st.sidebar.expander("💉 Log NovoRapid Only", expanded=False):
                 },
             )
         st.sidebar.success(f"Logged {sb_novo_only:.1f}U NovoRapid.")
-        st.rerun()
+        st.cache_data.clear(); st.rerun()
 
 with st.sidebar.expander("💉 Confirm 8:15 PM Basal (14U Toujeo + 3U Levemir)", expanded=False):
     st.caption("Two-step confirmation prevents accidental early logging.")
@@ -587,7 +592,7 @@ with st.sidebar.expander("💉 Confirm 8:15 PM Basal (14U Toujeo + 3U Levemir)",
                     )
                     logged_parts.append(f"{units:.1f}U {brand.title()}")
         st.sidebar.success("Logged basal: " + " + ".join(logged_parts) if logged_parts else "No basal units > 0 selected.")
-        st.rerun()
+        st.cache_data.clear(); st.rerun()
 
 with st.sidebar.expander("🗑️ Undo / Delete Recent Logs", expanded=False):
     from sqlalchemy import desc as _sb_desc
@@ -624,7 +629,7 @@ with st.sidebar.expander("🗑️ Undo / Delete Recent Logs", expanded=False):
                 _ddb.query(_SBEventRec).filter(_SBEventRec.id.in_(_ids_to_del)).delete(synchronize_session=False)
                 _ddb.commit()
             st.sidebar.success(f"Removed {len(_ids_to_del)} entry(s) from database.")
-            st.rerun()
+            st.cache_data.clear(); st.rerun()
 
 
 st.caption(
@@ -735,4 +740,4 @@ else:
     )
 if auto_refresh_60s:
     time.sleep(60)
-    st.rerun()
+    st.cache_data.clear(); st.rerun()
