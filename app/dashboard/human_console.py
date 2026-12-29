@@ -2003,6 +2003,12 @@ def render_human_centred_console1(
             target_high,
             _logged_ins_events,
         )
+        if _show_polar_hr_overlay and not window_df.empty:
+            _hr_df = _cached_c1_polar_hr_df(_win_start.isoformat(), anchor_end.isoformat())
+            if _hr_df is not None and not _hr_df.empty:
+                fig = _overlay_polar_hr_on_trajectory_fig(fig, _hr_df)
+            else:
+                st.caption("⌚ No Polar 5-min Heart Rate samples found in the selected time window.")
         st.plotly_chart(fig, width="stretch")
 
         with st.expander("📖 How to read the lines and shaded areas on this graph", expanded=False):
