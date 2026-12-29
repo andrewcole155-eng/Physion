@@ -1,13 +1,16 @@
 # app/dashboard/human_workbench.py
 """
-Console 4 — Human-Centred "What-If Simulator & Data Sync" Workspace.
-- Demotes infrequent CSV import and manual LibreLinkUp polling into a compact Sync Health Strip + collapsed drawer.
-- Elevates the hypothetical What-If Sandbox with 1-click presets, dynamic Carb-to-Insulin ratio feedback,
-  and an immediate side-by-side Simulation Output Panel (KPI cards + Plotly trajectory against 3.9-10.0 mmol/L).
-- Preserves all backend ingestion (`import_libreview_csv`, `LibreLinkUpBridge`) and 8-node PK/twin math intact.
+Console 4 — Human-Centred "What-If Explorer" Workspace (Stage 2 UX Redesign).
+- Core philosophy: "Make the science sophisticated. Make the experience simple."
+- Preserves `simulate_what_if_trajectory` deterministic PK/PD math and `LibreLinkUpBridge` / `import_libreview_csv` intact.
+- Organises the user experience into:
+    Section A: Explore a Scenario (4 intuitive scenario cards + plain-language controls)
+    Section B: Understand the Results (trajectory chart & outcome summary — expanded further in Stage 3)
+    Section C: Advanced Research (collapsible GI/METs fine-tuning, experimental insulin input, assumptions, CSV export, DB research stream)
 """
 from __future__ import annotations
 
+import inspect
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -18,14 +21,79 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-AEST_TZ = ZoneInfo("Australia/Brisbane")
+from app.dashboard.shared_interpretation import resolve_authoritative_meal_and_insulin_pk
 
-GI_DISPLAY_TO_CODE = {
-    "Medium GI — Balanced meal (pasta, basmati, wholegrain)": "MEDIUM_GI",
-    "High GI — Fast-absorbing carbs (white bread, juice, glucose)": "HIGH_GI",
-    "Low GI — Slow-absorbing meal (legumes, oats, mixed protein/fat)": "LOW_GI",
+AEST_TZ = ZoneInfo("Australia/Brisbane")
+MODEL_VERSION = "Physion-WhatIf-PKPD-v1.0"
+
+# Plain-language carbohydrate absorption mapping -> underlying engine GI codes
+ABSORPTION_OPTIONS: Dict[str, str] = {
+    "Slower absorption — oats, legumes, or mixed meals with protein/fat": "LOW_GI",
+    "Moderate absorption — balanced meal (basmati rice, pasta, wholegrain bread)": "MEDIUM_GI",
+    "Faster absorption — quick sugars or refined carbs (juice, white bread, glucose)": "HIGH_GI",
 }
-GI_CODE_TO_DISPLAY = {v: k for k, v in GI_DISPLAY_TO_CODE.items()}
+CODE_TO_ABSORPTION: Dict[str, str] = {v: k for k, v in ABSORPTION_OPTIONS.items()}
+
+# Backwards-compatible aliases if imported elsewhere
+GI_DISPLAY_TO_CODE = ABSORPTION_OPTIONS
+GI_CODE_TO_DISPLAY = CODE_TO_ABSORPTION
+
+# Plain-language activity options -> underlying engine MET values
+ACTIVITY_OPTIONS: Dict[str, float] = {
+    "Resting — sitting, desk work, or relaxing": 1.0,
+    "Light activity — gentle movement around home or standing tasks": 2.2,
+    "Walking — steady neighbourhood or post-meal walk": 3.5,
+    "Moderate exercise — brisk uphill walk, cycling, or swimming": 5.5,
+    "Intense exercise — running, sport, or vigorous cardio": 8.0,
+}
+
+HORIZON_LABELS: Dict[str, int] = {
+    "1 hour ahead (60 min)": 60,
+    "1.5 hours ahead (90 min)": 90,
+    "2 hours ahead (120 min)": 120,
+    "3 hours ahead (180 min)": 180,
+    "4 hours ahead (240 min)": 240,
+}
+MIN_TO_HORIZON_LABEL: Dict[int, str] = {v: k for k, v in HORIZON_LABELS.items()}
+
+SCENARIO_CARDS: Dict[str, Dict[str, Any]] = {
+    "MEAL": {
+        "icon": "🍽️",
+        "title": "Eating a Meal",
+        "desc": "Explore how carbohydrate amount and digestion speed may shape a post-meal glucose curve.",
+        "carbs_g": 45,
+        "gi_code": "MEDIUM_GI",
+        "activity_label": "Resting — sitting, desk work, or relaxing",
+        "horizon_min": 120,
+    },
+    "WALK": {
+        "icon": "🚶",
+        "title": "Going for a Walk",
+        "desc": "See how a steady walk on its own or after eating may gently nudge your glucose trajectory.",
+        "carbs_g": 30,
+        "gi_code": "MEDIUM_GI",
+        "activity_label": "Walking — steady neighbourhood or post-meal walk",
+        "horizon_min": 120,
+    },
+    "EXERCISE": {
+        "icon": "🏃",
+        "title": "Doing Exercise",
+        "desc": "Explore how moderate or intense physical activity may increase muscle glucose demand over time.",
+        "carbs_g": 0,
+        "gi_code": "LOW_GI",
+        "activity_label": "Moderate exercise — brisk uphill walk, cycling, or swimming",
+        "horizon_min": 90,
+    },
+    "COMPARE": {
+        "icon": "⚖️",
+        "title": "Comparing Meals",
+        "desc": "Compare two hypothetical food or activity choices side by side from the exact same starting point.",
+        "carbs_g": 50,
+        "gi_code": "HIGH_GI",
+        "activity_label": "Resting — sitting, desk work, or relaxing",
+        "horizon_min": 180,
+    },
+}
 
 
 def _inject_workbench_css() -> None:
@@ -79,24 +147,67 @@ def _inject_workbench_css() -> None:
             background: rgba(56, 139, 253, 0.10);
             border: 1px solid rgba(56, 139, 253, 0.45);
             border-radius: 12px;
-            padding: 11px 16px;
-            margin: 14px 0 14px 0;
+            padding: 12px 16px;
+            margin: 12px 0 18px 0;
             color: #e6edf3;
             font-size: 0.95rem;
         }
-        .wb-ratio-box {
-            background: #0d1117;
-            border: 1px solid #30363d;
-            border-radius: 10px;
-            padding: 9px 13px;
-            margin-top: 6px;
-            font-size: 0.92rem;
-            color: #c9d1d9;
+        .wb-sec-heading {
+            font-size: 1.22rem;
+            font-weight: 800;
+            color: #f0f6fc;
+            margin: 16px 0 4px 0;
+            letter-spacing: -0.01em;
         }
-        /* Neutralize Streamlit's destructive red primary button inside the sandbox workspace */
-        div[data-testid="stButton"] > button[kind="secondaryFormSubmit"],
-        div.wb-run-btn button {
-            border-color: #388bfd !important;
+        .wb-sec-sub {
+            font-size: 0.94rem;
+            color: #8b949e;
+            margin-bottom: 14px;
+        }
+        .wb-scenario-card {
+            background: #161b22;
+            border: 1px solid #30363d;
+            border-radius: 14px;
+            padding: 16px 16px 12px 16px;
+            min-height: 138px;
+            margin-bottom: 8px;
+        }
+        .wb-scenario-card-active {
+            background: rgba(56, 139, 253, 0.13);
+            border: 2px solid #58a6ff;
+            border-radius: 14px;
+            padding: 15px 15px 11px 15px;
+            min-height: 138px;
+            margin-bottom: 8px;
+        }
+        .wb-sc-icon {
+            font-size: 1.65rem;
+            line-height: 1.1;
+            margin-bottom: 8px;
+        }
+        .wb-sc-title {
+            font-size: 1.04rem;
+            font-weight: 800;
+            color: #f0f6fc;
+            margin-bottom: 5px;
+        }
+        .wb-sc-desc {
+            font-size: 0.88rem;
+            color: #b1bac4;
+            line-height: 1.4;
+        }
+        .wb-exp-notice {
+            background: rgba(210, 153, 34, 0.12);
+            border: 1px solid rgba(210, 153, 34, 0.50);
+            border-radius: 10px;
+            padding: 10px 14px;
+            font-size: 0.88rem;
+            color: #e6edf3;
+            margin-bottom: 10px;
+        }
+        div[data-testid="stButton"] > button:focus-visible {
+            outline: 2px solid #58a6ff !important;
+            outline-offset: 2px !important;
         }
         </style>
         """,
@@ -136,8 +247,8 @@ def simulate_what_if_trajectory(
     start_time_aest: Optional[datetime] = None,
 ) -> pd.DataFrame:
     """
-    Deterministic physics-informed 8-node PK/PD forward trajectory simulator for the What-If Sandbox.
-    Uses the exact compartment time constants from `physion_inference.py`:
+    Deterministic physics-informed 8-node PK/PD forward trajectory simulator for the What-If Explorer.
+    Retains the exact compartment time constants from `physion_inference.py`:
     - Gut carbohydrate absorption alpha-curve: tau_c in {HIGH_GI: 26m, MEDIUM_GI: 42m, LOW_GI: 65m}
     - NovoRapid aspart bolus gamma decay: tau_novo = 55.0m
     - Non-insulin exercise GLUT4 uptake proportional to (METs - 1.0)
@@ -147,16 +258,15 @@ def simulate_what_if_trajectory(
     tau_c = 26.0 if gi_class == "HIGH_GI" else (65.0 if gi_class == "LOW_GI" else 42.0)
     tau_novo = 55.0
 
-    # Grounded physiological sensitivity parameters (aligned with 1U : 10g carb ratio & ISF ~2.5 mmol/L/U)
+    # Population reference sensitivity constants (not personalized clinical parameters)
     isf_mmol_per_u = 2.50
-    carb_rise_mmol_per_g = isf_mmol_per_u / 10.0  # 0.25 mmol/L per gram -> 10g balanced by 1U
+    carb_rise_mmol_per_g = isf_mmol_per_u / 10.0  # 0.25 mmol/L per gram
 
     g_sim = float(np.clip(start_glucose_mmol, 2.2, 26.0))
     g_base = g_sim
     roc_init = float(np.clip(start_roc_mmol_min, -0.22, 0.22))
 
-    rows: List[Dict[str, Any]] = []
-    rows.append(
+    rows: List[Dict[str, Any]] = [
         {
             "minute": 0,
             "aest_dt": anchor_dt,
@@ -165,7 +275,7 @@ def simulate_what_if_trajectory(
             "carb_rate_g_min": 0.0,
             "novo_iob_u": round(float(novorapid_u + existing_novo_iob_u), 2),
         }
-    )
+    ]
 
     prev_novo_rem = float(novorapid_u)
     prev_existing_rem = float(existing_novo_iob_u)
@@ -173,30 +283,23 @@ def simulate_what_if_trajectory(
     for t in range(1, int(horizon_min) + 1):
         dt_f = float(t)
 
-        # 1. Carbohydrate gut appearance rate (g/min) integrated over 1-min step
-        # Integral of (dt / tau^2) * exp(-dt / tau) from 0..inf equals 1.0
         carb_appearance_g = float(carbs_g) * (dt_f / (tau_c * tau_c)) * math.exp(-dt_f / tau_c)
 
-        # 2. NovoRapid bolus activity consumed in this minute (differential of gamma survival curve)
         curr_novo_rem = float(novorapid_u) * (1.0 + dt_f / tau_novo) * math.exp(-dt_f / tau_novo)
         novo_consumed_u = max(0.0, prev_novo_rem - curr_novo_rem)
         prev_novo_rem = curr_novo_rem
 
-        # Existing background bolus IOB tail already on board at t=0
         curr_existing_rem = float(existing_novo_iob_u) * (1.0 + dt_f / tau_novo) * math.exp(-dt_f / tau_novo)
         existing_consumed_u = max(0.0, prev_existing_rem - curr_existing_rem)
         prev_existing_rem = curr_existing_rem
 
-        # 3. Physical activity non-insulin GLUT4 uptake + gentle insulin sensitivity multiplier
         excess_mets = max(0.0, float(activity_mets) - 1.0)
         activity_sens_mult = 1.0 + min(0.45, 0.07 * excess_mets)
         direct_exercise_drop = 0.011 * excess_mets * (1.0 - math.exp(-dt_f / 15.0))
 
-        # 4. Decaying initial Kalman momentum (20-min relaxation constant) + gentle homeostatic basal balance
         momentum_delta = roc_init * math.exp(-dt_f / 20.0)
         basal_drift = -0.0025 * (basal_u_hr - 0.48)
 
-        # Update What-If trajectory
         dg_sim = (
             momentum_delta
             + (carb_appearance_g * carb_rise_mmol_per_g)
@@ -207,7 +310,6 @@ def simulate_what_if_trajectory(
         )
         g_sim = float(np.clip(g_sim + dg_sim, 2.0, 27.0))
 
-        # Update "No New Input" reference trajectory (only initial momentum + already-on-board IOB)
         dg_base = momentum_delta - (existing_consumed_u * isf_mmol_per_u) + basal_drift
         g_base = float(np.clip(g_base + dg_base, 2.0, 27.0))
 
@@ -230,69 +332,79 @@ def _build_what_if_figure(
     recent_history_df: Optional[pd.DataFrame] = None,
     target_low: float = 3.9,
     target_high: float = 10.0,
+    compare_df: Optional[pd.DataFrame] = None,
+    primary_label: str = "Simulated scenario (hypothetical)",
+    compare_label: str = "Scenario B (hypothetical)",
 ) -> go.Figure:
     fig = go.Figure()
 
     fig.add_hrect(
         y0=target_low,
         y1=target_high,
-        fillcolor="rgba(46, 160, 67, 0.13)",
+        fillcolor="rgba(46, 160, 67, 0.11)",
         line_width=0,
-        annotation_text=f"AU Target Band ({target_low:.1f}–{target_high:.1f} mmol/L)",
-        annotation_position="top left",
-        annotation_font=dict(size=12.5, color="#7ee787"),
     )
-    fig.add_hline(y=target_high, line_dash="dash", line_color="#e3b341", line_width=1.4)
-    fig.add_hline(y=target_low, line_dash="dash", line_color="#ff7b72", line_width=1.4)
-    fig.add_hline(y=3.0, line_dash="dot", line_color="#f85149", line_width=1.1)
+    fig.add_hline(y=target_high, line_dash="dot", line_color="rgba(227, 179, 65, 0.65)", line_width=1.2)
+    fig.add_hline(y=target_low, line_dash="dot", line_color="rgba(255, 123, 114, 0.70)", line_width=1.2)
 
-    # Optional trailing 60-minute actual sensor context for visual continuity
     if recent_history_df is not None and not recent_history_df.empty:
         fig.add_trace(
             go.Scatter(
                 x=recent_history_df["aest_dt"],
                 y=recent_history_df["glucose_mmol"],
                 mode="lines",
-                name="Recent sensor readings (last 60m)",
-                line=dict(color="#58a6ff", width=2.2),
-                hovertemplate="<b>Actual sensor</b><br>%{x|%I:%M %p}: <b>%{y:.1f} mmol/L</b><extra></extra>",
+                name="Actual sensor readings (last 60 min)",
+                line=dict(color="#58a6ff", width=2.8),
+                hovertemplate="<b>Actual sensor reading</b><br>%{x|%I:%M %p}: <b>%{y:.1f} mmol/L</b><extra></extra>",
             )
         )
 
     if not sim_df.empty:
         start_t = sim_df["aest_dt"].iloc[0]
-        fig.add_vline(x=start_t, line_dash="dot", line_color="#8b949e", line_width=1.2)
+        fig.add_vline(x=start_t, line_dash="dash", line_color="#8b949e", line_width=1.5)
+        fig.add_annotation(
+            x=start_t,
+            y=1.0,
+            yref="paper",
+            text="Simulation begins here – values to the right are hypothetical predictions",
+            showarrow=False,
+            xanchor="left",
+            yanchor="bottom",
+            xshift=6,
+            font=dict(size=11.5, color="#c9d1d9"),
+            bgcolor="rgba(22, 27, 34, 0.88)",
+            bordercolor="#30363d",
+            borderwidth=1,
+            borderpad=4,
+        )
 
-        # Reference drift with no new meal/bolus/workout
         fig.add_trace(
             go.Scatter(
                 x=sim_df["aest_dt"],
                 y=sim_df["baseline_glucose_mmol"],
                 mode="lines",
-                name="No-change baseline drift",
-                line=dict(color="rgba(139, 148, 158, 0.70)", width=2.0, dash="dash"),
-                hovertemplate="<b>Baseline (no new input)</b><br>%{x|%I:%M %p}: <b>%{y:.1f} mmol/L</b><extra></extra>",
+                name="No-new-input reference drift",
+                line=dict(color="rgba(139, 148, 158, 0.65)", width=1.8, dash="dot"),
+                hovertemplate="<b>Reference (no new meal/activity)</b><br>%{x|%I:%M %p}: <b>%{y:.1f} mmol/L</b><extra></extra>",
             )
         )
 
-        # Hypothetical What-If curve
         fig.add_trace(
             go.Scatter(
                 x=sim_df["aest_dt"],
                 y=sim_df["sim_glucose_mmol"],
                 mode="lines",
-                name="Simulated What-If trajectory",
-                line=dict(color="#d2a8ff", width=3.4),
-                customdata=np.stack([sim_df["minute"], sim_df["novo_iob_u"], sim_df["carb_rate_g_min"]], axis=-1),
+                name=primary_label,
+                line=dict(color="#d2a8ff", width=3.3, dash="dash"),
+                customdata=np.stack([sim_df["minute"], sim_df["carb_rate_g_min"]], axis=-1),
                 hovertemplate=(
-                    "<b>What-If (+%{customdata[0]:.0f} min · %{x|%I:%M %p})</b><br>"
-                    "Projected glucose: <b>%{y:.2f} mmol/L</b><br>"
-                    "Active NovoRapid IOB: %{customdata[1]:.2f} U · Carb absorption: %{customdata[2]:.2f} g/min<extra></extra>"
+                    f"<b>{primary_label} (+%{{customdata[0]:.0f}} min · %{{x|%I:%M %p}})</b><br>"
+                    "Hypothetical glucose: <b>%{y:.1f} mmol/L</b><br>"
+                    "Modelled carb absorption: %{customdata[1]:.2f} g/min<extra></extra>"
                 ),
             )
         )
 
-        # Highlight Projected Peak marker
         idx_pk = int(sim_df["sim_glucose_mmol"].idxmax())
         pk_row = sim_df.loc[idx_pk]
         fig.add_trace(
@@ -309,28 +421,47 @@ def _build_what_if_figure(
             )
         )
 
+    if compare_df is not None and not compare_df.empty:
+        fig.add_trace(
+            go.Scatter(
+                x=compare_df["aest_dt"],
+                y=compare_df["sim_glucose_mmol"],
+                mode="lines",
+                name=compare_label,
+                line=dict(color="#3fb950", width=3.1, dash="dashdot"),
+                customdata=np.stack([compare_df["minute"], compare_df["carb_rate_g_min"]], axis=-1),
+                hovertemplate=(
+                    f"<b>{compare_label} (+%{{customdata[0]:.0f}} min · %{{x|%I:%M %p}})</b><br>"
+                    "Hypothetical glucose: <b>%{y:.1f} mmol/L</b><br>"
+                    "Modelled carb absorption: %{customdata[1]:.2f} g/min<extra></extra>"
+                ),
+            )
+        )
+
     all_y = list(sim_df["sim_glucose_mmol"]) + list(sim_df["baseline_glucose_mmol"]) if not sim_df.empty else [7.0]
+    if compare_df is not None and not compare_df.empty:
+        all_y.extend(compare_df["sim_glucose_mmol"].dropna().tolist())
     if recent_history_df is not None and not recent_history_df.empty:
         all_y.extend(recent_history_df["glucose_mmol"].dropna().tolist())
-    y_max = max(13.5, min(27.0, float(max(all_y)) + 1.8))
+    y_max = max(13.5, min(27.0, float(max(all_y)) + 2.0))
 
     fig.update_layout(
         template="plotly_dark",
         paper_bgcolor="#0d1117",
         plot_bgcolor="#0d1117",
-        height=370,
-        margin=dict(l=52, r=28, t=36, b=48),
+        height=400,
+        margin=dict(l=54, r=24, t=54, b=48),
         font=dict(family="Inter, Segoe UI, Roboto, sans-serif", size=13.5, color="#e6edf3"),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0.0, font=dict(size=12.5)),
+        legend=dict(orientation="h", yanchor="bottom", y=1.08, x=0.0, font=dict(size=12.5)),
         xaxis=dict(
-            title=dict(text="Time (AEST)", font=dict(size=13, color="#c9d1d9")),
+            title=dict(text="Time (AEST)", font=dict(size=13.5, color="#e6edf3")),
             tickformat="%-I:%M %p",
             tickfont=dict(size=12.5, color="#c9d1d9"),
             gridcolor="rgba(240, 246, 252, 0.08)",
             linecolor="#30363d",
         ),
         yaxis=dict(
-            title=dict(text="Glucose (mmol/L)", font=dict(size=13, color="#c9d1d9")),
+            title=dict(text=f"Glucose (mmol/L) · Shaded reference: {target_low:.1f}–{target_high:.1f}", font=dict(size=13, color="#e6edf3")),
             range=[2.0, y_max],
             dtick=2.0,
             tickfont=dict(size=12.5, color="#c9d1d9"),
@@ -342,11 +473,32 @@ def _build_what_if_figure(
     return fig
 
 
+def _select_scenario_card(card_key: str) -> None:
+    spec = SCENARIO_CARDS.get(card_key, SCENARIO_CARDS["MEAL"])
+    st.session_state["wb_active_scenario"] = card_key
+    st.session_state["wb_carbs_g"] = int(spec["carbs_g"])
+    st.session_state["wb_gi_display"] = CODE_TO_ABSORPTION[spec["gi_code"]]
+    st.session_state["wb_activity_label"] = spec["activity_label"]
+    st.session_state["wb_use_custom_mets"] = False
+    st.session_state["wb_custom_mets"] = float(ACTIVITY_OPTIONS[spec["activity_label"]])
+    h_min = int(spec["horizon_min"])
+    st.session_state["wb_horizon_label"] = MIN_TO_HORIZON_LABEL.get(h_min, "2 hours ahead (120 min)")
+    st.session_state["wb_horizon_min"] = h_min
+    st.session_state["wb_novo_u"] = 0.0
+    if card_key == "COMPARE":
+        st.session_state["wb_b_carbs_g"] = 50
+        st.session_state["wb_b_gi_display"] = CODE_TO_ABSORPTION["LOW_GI"]
+        st.session_state["wb_b_activity_label"] = "Walking — steady neighbourhood or post-meal walk"
+    st.session_state["wb_trigger_autorun"] = True
+
+
 def _apply_preset(carbs: int, gi_code: str, bolus: float, mets: float, horizon: int, preset_name: str) -> None:
+    """Backwards-compatible preset helper."""
     st.session_state["wb_carbs_g"] = int(carbs)
-    st.session_state["wb_gi_display"] = GI_CODE_TO_DISPLAY.get(gi_code, list(GI_DISPLAY_TO_CODE.keys())[0])
+    st.session_state["wb_gi_display"] = CODE_TO_ABSORPTION.get(gi_code, CODE_TO_ABSORPTION["MEDIUM_GI"])
     st.session_state["wb_novo_u"] = float(bolus)
-    st.session_state["wb_mets"] = float(mets)
+    st.session_state["wb_custom_mets"] = float(mets)
+    st.session_state["wb_use_custom_mets"] = True
     st.session_state["wb_horizon_min"] = int(horizon)
     st.session_state["wb_active_preset_name"] = preset_name
     st.session_state["wb_trigger_autorun"] = True
@@ -363,22 +515,23 @@ def render_human_centred_workbench_console4(
     legacy_sandbox_runner: Optional[Callable] = None,
 ) -> None:
     """
-    Renders the refactored Console 4 ("What-If Simulator & Data Sync").
+    Renders Console 4 — What-If Explorer (Stage 2 UX Redesign).
     """
     _inject_workbench_css()
     local_scope = local_scope or {}
     vault_stats = vault_stats or {}
 
-    # 1. PLAIN-LANGUAGE PAGE HEADER
-    st.markdown("## What-If Simulator & Data Sync")
+    # 1. USER-FACING HEADER
+    st.markdown("## What-If Explorer")
     st.caption(
-        "Explore hypothetical meal, insulin, and activity scenarios safely — "
-        "observational research simulation only (never for real-world insulin dosing decisions)."
+        "Explore how food, activity and everyday situations may influence your glucose patterns. "
+        "Educational & research simulation only — never for insulin dosing or medical decisions."
     )
 
-    # Determine live baseline anchor & sync freshness from cgm_df / vault_stats
+    # 2. SENSOR SYNC STRIP & DATA SOURCES DRAWER (RETAINED)
     last_sync_dt: Optional[datetime] = None
-    start_g = 7.0
+    live_sensor_g = 7.0
+    has_live_sensor = False
     recent_60m_df = pd.DataFrame()
 
     if cgm_df is not None and not cgm_df.empty:
@@ -396,7 +549,8 @@ def render_human_centred_workbench_console4(
         df_c = df_c.dropna(subset=["aest_dt", "glucose_mmol"]).sort_values("aest_dt")
         if not df_c.empty:
             last_sync_dt = df_c["aest_dt"].iloc[-1].to_pydatetime()
-            start_g = float(df_c["glucose_mmol"].iloc[-1])
+            live_sensor_g = float(df_c["glucose_mmol"].iloc[-1])
+            has_live_sensor = True
             recent_60m_df = df_c[df_c["aest_dt"] >= (last_sync_dt - timedelta(minutes=60))].copy()
 
     if last_sync_dt is None and vault_stats.get("max_ts") is not None:
@@ -430,7 +584,6 @@ def render_human_centred_workbench_console4(
         else f"{int(total_vault_rows):,} stored sensor readings"
     )
 
-    # 2. COMPACT SYNC HEALTH STRIP + COLLAPSIBLE DATA OPS DRAWER (Demoted)
     st.markdown(
         f"""
         <div class="wb-sync-strip" role="status" aria-label="Data sync health strip">
@@ -442,22 +595,19 @@ def render_human_centred_workbench_console4(
         unsafe_allow_html=True,
     )
 
-    with st.expander("🔌 Data Sources & Sync Status (Manual Poll & LibreView CSV Import)", expanded=False):
+    with st.expander("🔌 Sensor Sync & Historical CSV Import (LibreLinkUp & LibreView)", expanded=False):
         dc1, dc2 = st.columns([1.0, 1.35], gap="large")
-
         with dc1:
             st.markdown("#### Live Sensor Sync")
             st.caption(
                 "Your background VPS poller syncs LibreLinkUp automatically every minute. "
                 "Use **Poll Now** if you want an immediate manual refresh."
             )
-            if st.button("🔄 Poll Now", use_container_width=True, key="wb_btn_poll_now"):
+            if st.button("🔄 Poll Now", width="stretch", key="wb_btn_poll_now"):
                 try:
                     bridge = LibreLinkUpBridge_cls()
                     with SessionLocal() as db:
-                        # Support whichever poll method signature LibreLinkUpBridge exposes
                         if hasattr(bridge, "poll_once"):
-                            import inspect
                             sig = inspect.signature(bridge.poll_once).parameters
                             if "db" in sig and "tenant_id" in sig:
                                 poll_res = bridge.poll_once(db=db, tenant_id=active_tenant)
@@ -495,9 +645,8 @@ def render_human_centred_workbench_console4(
                 label_visibility="collapsed",
             )
             if csv_file is not None:
-                if st.button("📥 Import Selected CSV History", use_container_width=True, key="wb_btn_import_csv"):
+                if st.button("📥 Import Selected CSV History", width="stretch", key="wb_btn_import_csv"):
                     try:
-                        import inspect
                         raw_bytes = csv_file.getvalue()
                         with SessionLocal() as db:
                             sig_imp = inspect.signature(import_libreview_csv_fn).parameters
@@ -525,192 +674,303 @@ def render_human_centred_workbench_console4(
                         st.toast("⚠️ CSV import failed.")
                         st.error(f"Could not import `{csv_file.name}`: {exc}")
 
-    # 3. ELEVATED "WHAT-IF" SAFE SANDBOX WORKSPACE
-    start_roc = float(
-        local_scope.get("kalman_roc")
-        or local_scope.get("roc_val")
-        or 0.0
-    )
-    existing_iob = float(
-        local_scope.get("novo_iob")
-        or local_scope.get("ev_novo")
-        or 0.0
-    )
-    toujeo_r = float(local_scope.get("toujeo_r") or 0.45)
-    levemir_r = float(local_scope.get("levemir_r") or 0.05)
+    # Resolve authoritative active IOB from MetabolicEventRecord PK engine (consistent with Consoles 1 & 3)
+    start_roc = float(local_scope.get("kalman_roc") or local_scope.get("roc_val") or 0.0)
+    try:
+        _pk_sig = inspect.signature(resolve_authoritative_meal_and_insulin_pk).parameters
+        _pk_kw: Dict[str, Any] = {}
+        for _k in ("SessionLocal", "session_factory", "session_maker"):
+            if _k in _pk_sig:
+                _pk_kw[_k] = SessionLocal
+        for _k in ("tenant_id", "active_tenant"):
+            if _k in _pk_sig:
+                _pk_kw[_k] = active_tenant
+        if "local_scope" in _pk_sig:
+            _pk_kw["local_scope"] = local_scope
+        if "db" in _pk_sig and not any(k in _pk_kw for k in ("SessionLocal", "session_factory", "session_maker")):
+            with SessionLocal() as _pk_db:
+                _pk_kw["db"] = _pk_db
+                pk_snap = resolve_authoritative_meal_and_insulin_pk(**_pk_kw)
+        else:
+            pk_snap = resolve_authoritative_meal_and_insulin_pk(**_pk_kw)
+    except Exception:
+        pk_snap = {}
+    existing_iob = float(pk_snap.get("novo_iob_u") or 0.0)
+    toujeo_r = float(local_scope.get("toujeo_r") or 0.43)
+    levemir_r = float(local_scope.get("levemir_r") or 0.03)
+
+    # Session defaults (everyday-safe: 0.0 U experimental insulin, 45g balanced meal)
+    if "wb_active_scenario" not in st.session_state:
+        st.session_state["wb_active_scenario"] = "MEAL"
+    if "wb_carbs_g" not in st.session_state:
+        st.session_state["wb_carbs_g"] = 45
+    if "wb_gi_display" not in st.session_state or st.session_state["wb_gi_display"] not in ABSORPTION_OPTIONS:
+        st.session_state["wb_gi_display"] = CODE_TO_ABSORPTION["MEDIUM_GI"]
+    if "wb_activity_label" not in st.session_state or st.session_state["wb_activity_label"] not in ACTIVITY_OPTIONS:
+        st.session_state["wb_activity_label"] = "Resting — sitting, desk work, or relaxing"
+    if "wb_horizon_label" not in st.session_state or st.session_state["wb_horizon_label"] not in HORIZON_LABELS:
+        st.session_state["wb_horizon_label"] = "2 hours ahead (120 min)"
+    if "wb_horizon_min" not in st.session_state:
+        st.session_state["wb_horizon_min"] = 120
+    if "wb_novo_u" not in st.session_state:
+        st.session_state["wb_novo_u"] = 0.0
+    if "wb_use_custom_start_g" not in st.session_state:
+        st.session_state["wb_use_custom_start_g"] = False
+    if "wb_custom_start_g" not in st.session_state:
+        st.session_state["wb_custom_start_g"] = round(live_sensor_g, 1)
+    if "wb_use_custom_mets" not in st.session_state:
+        st.session_state["wb_use_custom_mets"] = False
+    if "wb_custom_mets" not in st.session_state:
+        st.session_state["wb_custom_mets"] = 1.0
+    if "wb_b_carbs_g" not in st.session_state:
+        st.session_state["wb_b_carbs_g"] = 45
+    if "wb_b_gi_display" not in st.session_state or st.session_state["wb_b_gi_display"] not in ABSORPTION_OPTIONS:
+        st.session_state["wb_b_gi_display"] = CODE_TO_ABSORPTION["LOW_GI"]
+    if "wb_b_activity_label" not in st.session_state or st.session_state["wb_b_activity_label"] not in ACTIVITY_OPTIONS:
+        st.session_state["wb_b_activity_label"] = "Walking — steady neighbourhood or post-meal walk"
+
+    active_sc = st.session_state["wb_active_scenario"]
+    start_g = float(st.session_state["wb_custom_start_g"]) if st.session_state["wb_use_custom_start_g"] else live_sensor_g
 
     st.markdown(
         f"""
         <div class="wb-sandbox-banner" role="note">
             <div>
-                🛡️ <strong>Safe What-If Sandbox:</strong> Simulated runs stay isolated in memory and
-                <strong>do not</strong> overwrite your real daily sensor or insulin logs.
+                🛡️ <strong>Isolated What-If Sandbox:</strong> Hypothetical runs stay separate from your real FreeStyle Libre readings and logged insulin doses.
             </div>
-            <div style="color:#b1bac4; font-size:0.88rem;">
-                Starting anchor: <strong>{start_g:.1f} mmol/L</strong> (current active IOB: {existing_iob:.2f} U)
+            <div style="color:#c9d1d9; font-size:0.90rem;">
+                Starting glucose: <strong>{start_g:.1f} mmol/L</strong> {"(custom starting value)" if st.session_state["wb_use_custom_start_g"] else ("(latest sensor reading)" if has_live_sensor else "(default starting value)")}
+                · Logged active insulin on board: <strong>{existing_iob:.2f} U</strong>
             </div>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    # Session defaults
-    if "wb_carbs_g" not in st.session_state:
-        st.session_state["wb_carbs_g"] = 50
-    if "wb_gi_display" not in st.session_state:
-        st.session_state["wb_gi_display"] = GI_CODE_TO_DISPLAY["MEDIUM_GI"]
-    if "wb_novo_u" not in st.session_state:
-        st.session_state["wb_novo_u"] = 5.0
-    if "wb_mets" not in st.session_state:
-        st.session_state["wb_mets"] = 1.0
-    if "wb_horizon_min" not in st.session_state:
-        st.session_state["wb_horizon_min"] = 120
+    # =========================================================================
+    # SECTION A — EXPLORE A SCENARIO
+    # =========================================================================
+    st.markdown('<div class="wb-sec-heading">Section A · Explore a Scenario</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="wb-sec-sub">Choose an everyday situation below, then adjust the simple sliders to explore a hypothetical glucose curve.</div>',
+        unsafe_allow_html=True,
+    )
 
-    # 1-Click Scenario Presets
-    st.markdown("**1-Click Scenario Presets:**")
-    p1, p2, p3, p4 = st.columns(4, gap="small")
-    with p1:
-        st.button(
-            "🍽️ Standard Meal (50g)",
-            use_container_width=True,
-            on_click=_apply_preset,
-            args=(50, "MEDIUM_GI", 5.0, 1.0, 120, "Standard Meal (50g)"),
-            key="wb_pre_std",
-        )
-    with p2:
-        st.button(
-            "⚡ High-GI Spike (75g)",
-            use_container_width=True,
-            on_click=_apply_preset,
-            args=(75, "HIGH_GI", 4.0, 1.0, 150, "High-GI Spike (75g)"),
-            key="wb_pre_hgi",
-        )
-    with p3:
-        st.button(
-            "🚶 Post-Meal Walk (3.5 METs)",
-            use_container_width=True,
-            on_click=_apply_preset,
-            args=(45, "MEDIUM_GI", 3.5, 3.5, 120, "Post-Meal Walk (3.5 METs)"),
-            key="wb_pre_walk",
-        )
-    with p4:
-        st.button(
-            "🏃 Active Run (7.0 METs)",
-            use_container_width=True,
-            on_click=_apply_preset,
-            args=(0, "LOW_GI", 0.0, 7.0, 90, "Active Run (7.0 METs, fasted)"),
-            key="wb_pre_run",
-        )
+    sc_cols = st.columns(4, gap="medium")
+    for col_obj, (sc_key, sc_meta) in zip(sc_cols, SCENARIO_CARDS.items()):
+        is_sel = active_sc == sc_key
+        card_cls = "wb-scenario-card-active" if is_sel else "wb-scenario-card"
+        with col_obj:
+            st.markdown(
+                f"""
+                <div class="{card_cls}">
+                    <div class="wb-sc-icon">{sc_meta['icon']}</div>
+                    <div class="wb-sc-title">{sc_meta['title']}</div>
+                    <div class="wb-sc-desc">{sc_meta['desc']}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            btn_lbl = f"✓ Exploring: {sc_meta['title']}" if is_sel else f"Explore {sc_meta['title']}"
+            st.button(
+                btn_lbl,
+                key=f"wb_sc_btn_{sc_key}",
+                width="stretch",
+                on_click=_select_scenario_card,
+                args=(sc_key,),
+            )
 
     st.markdown("")
-    left_ctrl, right_out = st.columns([1.05, 1.35], gap="large")
+    with st.container(border=True):
+        is_compare = active_sc == "COMPARE"
+        st.markdown(
+            f"#### {'Compare Two Hypothetical Scenarios (A vs. B)' if is_compare else 'Customize Your Scenario'}"
+        )
 
-    with left_ctrl:
-        with st.container(border=True):
-            st.markdown("#### Scenario Controls")
-            sub_c1, sub_c2 = st.columns(2, gap="medium")
+        top_c1, top_c2 = st.columns([1.15, 1.0], gap="large")
+        with top_c1:
+            use_custom_start = st.checkbox(
+                f"Test a different starting glucose (instead of current {live_sensor_g:.1f} mmol/L)",
+                key="wb_use_custom_start_g",
+            )
+            if use_custom_start:
+                start_g = float(
+                    st.slider(
+                        "Hypothetical starting glucose (mmol/L)",
+                        min_value=3.0,
+                        max_value=20.0,
+                        step=0.1,
+                        key="wb_custom_start_g",
+                    )
+                )
+            else:
+                start_g = live_sensor_g
+        with top_c2:
+            horizon_lbl = st.selectbox(
+                "How far ahead to explore",
+                options=list(HORIZON_LABELS.keys()),
+                key="wb_horizon_label",
+            )
+            horizon_val = int(HORIZON_LABELS[horizon_lbl])
+            st.session_state["wb_horizon_min"] = horizon_val
 
-            with sub_c1:
-                st.markdown("**Nutrition & Insulin**")
+        st.divider()
+
+        if not is_compare:
+            ctrl_c1, ctrl_c2 = st.columns(2, gap="large")
+            with ctrl_c1:
                 carbs_val = st.slider(
-                    "Meal Carbs (g)",
+                    "Carbohydrates in meal (grams)",
+                    min_value=0,
+                    max_value=200,
+                    step=5,
+                    key="wb_carbs_g",
+                    help="Set to 0 g to explore activity or resting trends without eating.",
+                )
+                gi_disp = st.selectbox(
+                    "How quickly the meal may affect glucose",
+                    options=list(ABSORPTION_OPTIONS.keys()),
+                    key="wb_gi_display",
+                    help="Meals with fibre, protein, or fat usually absorb more slowly than sugary drinks or refined starches.",
+                )
+            with ctrl_c2:
+                act_lbl = st.selectbox(
+                    "Activity level",
+                    options=list(ACTIVITY_OPTIONS.keys()),
+                    key="wb_activity_label",
+                    help="Physical activity increases muscle glucose uptake in the simulation model.",
+                )
+                mets_val = (
+                    float(st.session_state["wb_custom_mets"])
+                    if st.session_state.get("wb_use_custom_mets")
+                    else float(ACTIVITY_OPTIONS[act_lbl])
+                )
+                st.caption(
+                    "Everyday controls assume **no extra unlogged insulin** (`0.0 U` experimental input) unless explicitly set in **Section C · Advanced Research** below."
+                )
+        else:
+            col_a, col_b = st.columns(2, gap="large")
+            with col_a:
+                st.markdown("**🟣 Scenario A**")
+                carbs_val = st.slider(
+                    "Scenario A — Carbohydrates in meal (grams)",
                     min_value=0,
                     max_value=200,
                     step=5,
                     key="wb_carbs_g",
                 )
                 gi_disp = st.selectbox(
-                    "Glycemic Speed (GI)",
-                    options=list(GI_DISPLAY_TO_CODE.keys()),
+                    "Scenario A — How quickly the meal may affect glucose",
+                    options=list(ABSORPTION_OPTIONS.keys()),
                     key="wb_gi_display",
                 )
+                act_lbl = st.selectbox(
+                    "Scenario A — Activity level",
+                    options=list(ACTIVITY_OPTIONS.keys()),
+                    key="wb_activity_label",
+                )
+                mets_val = float(ACTIVITY_OPTIONS[act_lbl])
+            with col_b:
+                st.markdown("**🟢 Scenario B (same starting glucose)**")
+                b_carbs_val = st.slider(
+                    "Scenario B — Carbohydrates in meal (grams)",
+                    min_value=0,
+                    max_value=200,
+                    step=5,
+                    key="wb_b_carbs_g",
+                )
+                b_gi_disp = st.selectbox(
+                    "Scenario B — How quickly the meal may affect glucose",
+                    options=list(ABSORPTION_OPTIONS.keys()),
+                    key="wb_b_gi_display",
+                )
+                b_act_lbl = st.selectbox(
+                    "Scenario B — Activity level",
+                    options=list(ACTIVITY_OPTIONS.keys()),
+                    key="wb_b_activity_label",
+                )
+
+        # =====================================================================
+        # SECTION C — ADVANCED RESEARCH (Collapsible inside control surface)
+        # =====================================================================
+        with st.expander("🔬 Section C · Advanced Research (Experimental Model Inputs, Parameters & Data Stream)", expanded=False):
+            st.markdown(
+                """
+                <div class="wb-exp-notice">
+                    <strong>⚠️ Experimental Research Parameters Only:</strong>
+                    Inputs in this section are mathematical test parameters for the compartment equations.
+                    They are <strong>not</strong> insulin dosing recommendations, bolus calculations, or clinical instructions,
+                    and they never modify your logged insulin history.
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            adv_c1, adv_c2 = st.columns(2, gap="large")
+            with adv_c1:
                 novo_val = st.number_input(
-                    "Hypothetical NovoRapid (U)",
+                    "Experimental model insulin input — Hypothetical NovoRapid (U)",
                     min_value=0.0,
                     max_value=35.0,
                     step=0.5,
                     key="wb_novo_u",
+                    help="Experimental PK model parameter only (tau = 55 min). Never interpret as a recommended insulin dose.",
                 )
-
-                # Dynamic Implied Carb-to-Insulin Ratio badge
-                if carbs_val > 0 and novo_val > 0:
-                    implied_ratio = carbs_val / novo_val
-                    ratio_str = f"<strong>1 U : {implied_ratio:.1f} g</strong> carbs"
-                elif carbs_val > 0 and novo_val == 0:
-                    ratio_str = f"<strong>Unbolused meal</strong> ({carbs_val} g carbs, 0 U)"
-                elif carbs_val == 0 and novo_val > 0:
-                    ratio_str = f"<strong>Standalone insulin test</strong> ({novo_val:.1f} U, 0 g carbs)"
-                else:
-                    ratio_str = "<strong>Baseline drift</strong> (0 g carbs, 0 U bolus)"
-
-                st.markdown(
-                    f'<div class="wb-ratio-box">⚖️ Implied Carb-to-Insulin Ratio:<br>{ratio_str}</div>',
-                    unsafe_allow_html=True,
+                use_custom_mets = st.checkbox(
+                    "Override activity level with exact MET value",
+                    key="wb_use_custom_mets",
                 )
-
-            with sub_c2:
-                st.markdown("**Activity & Horizon**")
-                mets_val = st.slider(
-                    "Workout Intensity (METs)",
-                    min_value=1.0,
-                    max_value=12.0,
-                    step=0.5,
-                    key="wb_mets",
-                    help="1.0 = Quiet Rest · 2.5 = Light Stroll · 3.5 = Brisk Walk · 6.0 = Cycling · 7.0+ = Running",
+                if use_custom_mets:
+                    mets_val = float(
+                        st.slider(
+                            "Exact Metabolic Equivalent (METs)",
+                            min_value=1.0,
+                            max_value=12.0,
+                            step=0.5,
+                            key="wb_custom_mets",
+                        )
+                    )
+            with adv_c2:
+                st.markdown("**Model Version & Fixed Assumptions**")
+                st.caption(
+                    f"- **Engine:** `{MODEL_VERSION}` (deterministic 1-min ODE integrator; *not clinically validated*)\n"
+                    "- **Gut absorption time constants (tau_c):** Faster `26 min` · Moderate `42 min` · Slower `65 min`\n"
+                    "- **Insulin decay (tau_novo):** `55 min` gamma survival curve · Population ISF placeholder `2.5 mmol/L/U` · Carb rise `0.25 mmol/L/g`\n"
+                    "- **Not modelled:** Personal ISF/ICR variation, fat/protein gastric delay, stress/illness, dawn cortisol surge, injection-site variability."
                 )
-                if mets_val < 1.6:
-                    act_tag = "🛋️ Resting / Desk work (1.0 MET)"
-                elif mets_val < 3.0:
-                    act_tag = "🚶 Light movement / Gentle walk"
-                elif mets_val < 5.0:
-                    act_tag = "🥾 Brisk walk / Moderate activity"
-                elif mets_val < 7.5:
-                    act_tag = "🚴 Vigorous cardio / Jogging"
-                else:
-                    act_tag = "🏃 High-intensity running / Sport"
-                st.caption(f"Activity level: **{act_tag}** (*1.0 = Rest · 3.5 = Brisk Walk · 7.0 = Run*)")
-
-                horizon_val = st.slider(
-                    "Simulation Horizon (minutes)",
-                    min_value=30,
-                    max_value=240,
-                    step=15,
-                    key="wb_horizon_min",
-                )
-
                 persist_db_chk = st.checkbox(
-                    "Also write simulated ticks to database research stream",
+                    "Also write simulated ticks to database research stream (default: disabled)",
                     value=False,
                     key="wb_persist_sim_db",
-                    help="Leave unchecked (recommended) to keep What-If tests purely in this sandbox without writing SIMULATED rows to Neon Postgres.",
+                    help="Keep unchecked for normal exploration. When enabled, rows are tagged SIMULATED so they never mix with real CGM readings.",
                 )
+                if persist_db_chk:
+                    st.warning(
+                        "Research stream write enabled: pressing **Explore Scenario** will write `SIMULATED`-tagged ticks to the research stream without overwriting real CGM or insulin records."
+                    )
 
-            st.markdown("")
-            btn_c1, btn_c2 = st.columns([1.6, 1.0], gap="small")
-            with btn_c1:
-                run_clicked = st.button(
-                    "▶️ Run What-If Simulation",
-                    use_container_width=True,
-                    key="wb_btn_run_sim",
-                )
-            with btn_c2:
-                def _reset_sandbox():
-                    st.session_state["wb_carbs_g"] = 0
-                    st.session_state["wb_gi_display"] = GI_CODE_TO_DISPLAY["MEDIUM_GI"]
-                    st.session_state["wb_novo_u"] = 0.0
-                    st.session_state["wb_mets"] = 1.0
-                    st.session_state["wb_horizon_min"] = 90
-                    st.session_state.pop("wb_last_sim_result", None)
-                    st.session_state.pop("wb_active_preset_name", None)
+        act_b1, act_b2 = st.columns([1.8, 1.0], gap="medium")
+        with act_b1:
+            run_clicked = st.button(
+                "▶️ Explore Scenario",
+                type="primary",
+                width="stretch",
+                key="wb_btn_run_sim",
+            )
+        with act_b2:
+            def _reset_sandbox() -> None:
+                _select_scenario_card("MEAL")
+                st.session_state["wb_use_custom_start_g"] = False
+                st.session_state["wb_persist_sim_db"] = False
+                st.session_state.pop("wb_last_sim_result", None)
 
-                st.button(
-                    "↺ Reset to Baseline",
-                    use_container_width=True,
-                    on_click=_reset_sandbox,
-                    key="wb_btn_reset_sim",
-                )
+            st.button(
+                "↺ Reset to Default Scenario",
+                width="stretch",
+                on_click=_reset_sandbox,
+                key="wb_btn_reset_sim",
+            )
 
-    # Execute simulation on button click, preset click, or initial load so the right panel is immediately alive
+    # Execute deterministic simulation
     should_run = (
         run_clicked
         or st.session_state.pop("wb_trigger_autorun", False)
@@ -718,7 +978,8 @@ def render_human_centred_workbench_console4(
     )
 
     if should_run:
-        gi_code_sel = GI_DISPLAY_TO_CODE.get(gi_disp, "MEDIUM_GI")
+        gi_code_sel = ABSORPTION_OPTIONS.get(gi_disp, "MEDIUM_GI")
+        anchor_ts = last_sync_dt or now_aest
         sim_df = simulate_what_if_trajectory(
             start_glucose_mmol=start_g,
             start_roc_mmol_min=start_roc,
@@ -729,19 +990,49 @@ def render_human_centred_workbench_console4(
             horizon_min=int(horizon_val),
             existing_novo_iob_u=existing_iob,
             basal_u_hr=(toujeo_r + levemir_r),
-            start_time_aest=last_sync_dt or now_aest,
+            start_time_aest=anchor_ts,
         )
+
+        comp_df = None
+        comp_meta = None
+        if is_compare:
+            b_gi_code = ABSORPTION_OPTIONS.get(st.session_state["wb_b_gi_display"], "LOW_GI")
+            b_mets = float(ACTIVITY_OPTIONS.get(st.session_state["wb_b_activity_label"], 3.5))
+            b_carbs = float(st.session_state["wb_b_carbs_g"])
+            comp_df = simulate_what_if_trajectory(
+                start_glucose_mmol=start_g,
+                start_roc_mmol_min=start_roc,
+                carbs_g=b_carbs,
+                gi_class=b_gi_code,
+                novorapid_u=float(novo_val),
+                activity_mets=b_mets,
+                horizon_min=int(horizon_val),
+                existing_novo_iob_u=existing_iob,
+                basal_u_hr=(toujeo_r + levemir_r),
+                start_time_aest=anchor_ts,
+            )
+            comp_meta = {
+                "carbs_g": b_carbs,
+                "gi_code": b_gi_code,
+                "mets": b_mets,
+                "activity_label": st.session_state["wb_b_activity_label"],
+            }
+
         st.session_state["wb_last_sim_result"] = {
             "df": sim_df,
+            "compare_df": comp_df,
+            "compare_meta": comp_meta,
+            "is_compare": is_compare,
             "carbs_g": carbs_val,
             "gi_code": gi_code_sel,
             "novo_u": novo_val,
             "mets": mets_val,
             "horizon_min": horizon_val,
             "start_g": start_g,
+            "existing_iob": existing_iob,
+            "model_version": MODEL_VERSION,
         }
 
-        # If user explicitly asked to also trigger the legacy DB sandbox writer, preserve that hook intact
         if run_clicked and persist_db_chk and callable(legacy_sandbox_runner):
             try:
                 legacy_sandbox_runner(
@@ -751,79 +1042,75 @@ def render_human_centred_workbench_console4(
                     mets=float(mets_val),
                     horizon_min=int(horizon_val),
                 )
-                st.toast("🧪 Wrote simulated research ticks to database stream.")
+                st.toast("🧪 Wrote SIMULATED research ticks to database stream.")
             except Exception as exc:
-                st.warning(f"In-memory simulation succeeded, but optional DB stream write reported: {exc}")
+                st.warning(f"In-memory simulation succeeded, but optional DB research stream write reported: {exc}")
 
-    # 4. IMMEDIATE SIMULATION OUTPUT PANEL (Right Column)
-    with right_out:
+    # =========================================================================
+    # SECTION B — UNDERSTAND THE RESULTS (Foundation; expanded in Stage 3)
+    # =========================================================================
+    st.markdown('<div class="wb-sec-heading">Section B · Understand the Results</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="wb-sec-sub">Your simulated glucose response — hypothetical model output, not real-time sensor readings.</div>',
+        unsafe_allow_html=True,
+    )
+
+    res_bundle = st.session_state.get("wb_last_sim_result")
+    if res_bundle and not res_bundle["df"].empty:
+        sdf: pd.DataFrame = res_bundle["df"]
+        cdf: Optional[pd.DataFrame] = res_bundle.get("compare_df")
+        idx_peak = int(sdf["sim_glucose_mmol"].idxmax())
+        peak_g = float(sdf.loc[idx_peak, "sim_glucose_mmol"])
+        peak_min = int(sdf.loc[idx_peak, "minute"])
+        end_g = float(sdf["sim_glucose_mmol"].iloc[-1])
+        s_g = float(res_bundle["start_g"])
+        net_delta = end_g - s_g
+
         with st.container(border=True):
-            res_bundle = st.session_state.get("wb_last_sim_result")
-            if not res_bundle or res_bundle["df"].empty:
-                st.info(
-                    "Adjust any scenario slider or pick a **1-Click Scenario Preset**, then click **Run What-If Simulation** to preview the projected curve."
+            st.markdown("#### Your simulated glucose response")
+            m1, m2, m3 = st.columns(3, gap="medium")
+            with m1:
+                st.metric(
+                    "Starting glucose",
+                    f"{s_g:.1f} mmol/L",
+                    delta=f"Active logged IOB: {res_bundle.get('existing_iob', 0.0):.2f} U",
+                    delta_color="off",
+                    border=True,
                 )
-            else:
-                sdf: pd.DataFrame = res_bundle["df"]
-                idx_peak = int(sdf["sim_glucose_mmol"].idxmax())
-                idx_nadir = int(sdf["sim_glucose_mmol"].idxmin())
-
-                peak_g = float(sdf.loc[idx_peak, "sim_glucose_mmol"])
-                peak_min = int(sdf.loc[idx_peak, "minute"])
-                nadir_g = float(sdf.loc[idx_nadir, "sim_glucose_mmol"])
-                end_g = float(sdf["sim_glucose_mmol"].iloc[-1])
-                net_delta = end_g - float(res_bundle["start_g"])
-
-                st.markdown(
-                    f"#### Simulation Outcome Preview "
-                    f"<span style='font-size:0.86rem; font-weight:500; color:#8b949e;'>"
-                    f"({res_bundle['carbs_g']}g carbs · {res_bundle['novo_u']:.1f}U · {res_bundle['mets']:.1f} METs · +{res_bundle['horizon_min']}m)"
-                    f"</span>",
-                    unsafe_allow_html=True,
+            with m2:
+                st.metric(
+                    "Projected peak glucose",
+                    f"{peak_g:.1f} mmol/L",
+                    delta=("At start (0 min)" if peak_min == 0 else f"Time to peak: +{peak_min} min ({peak_g - s_g:+.1f} mmol/L)"),
+                    delta_color="off",
+                    border=True,
+                )
+            with m3:
+                st.metric(
+                    f"End of simulation (+{res_bundle['horizon_min']} min)",
+                    f"{end_g:.1f} mmol/L",
+                    delta=f"{net_delta:+.1f} mmol/L vs. starting glucose",
+                    delta_color="off",
+                    border=True,
                 )
 
-                mc1, mc2, mc3 = st.columns(3)
-                with mc1:
-                    st.metric(
-                        "Projected Peak Glucose",
-                        f"{peak_g:.1f} mmol/L",
-                        delta=f"{peak_g - res_bundle['start_g']:+.1f} vs start",
-                        delta_color="off",
-                    )
-                with mc2:
-                    st.metric(
-                        "Time to Peak",
-                        "At start (0 min)" if peak_min == 0 else f"+{peak_min} min",
-                        delta=f"Lowest point: {nadir_g:.1f} mmol/L",
-                        delta_color="off",
-                    )
-                with mc3:
-                    st.metric(
-                        f"End-of-Horizon (+{res_bundle['horizon_min']}m)",
-                        f"{end_g:.1f} mmol/L",
-                        delta=f"{net_delta:+.1f} mmol/L net",
-                        delta_color="off",
-                    )
+            recent_hist = None if st.session_state.get("wb_use_custom_start_g") else recent_60m_df
+            sim_fig = _build_what_if_figure(
+                sim_df=sdf,
+                recent_history_df=recent_hist,
+                target_low=3.9,
+                target_high=10.0,
+                compare_df=cdf if res_bundle.get("is_compare") else None,
+                primary_label="Scenario A (hypothetical)" if res_bundle.get("is_compare") else "Simulated trajectory (hypothetical)",
+                compare_label="Scenario B (hypothetical)",
+            )
+            st.plotly_chart(sim_fig, width="stretch")
 
-                sim_fig = _build_what_if_figure(
-                    sim_df=sdf,
-                    recent_history_df=recent_60m_df,
-                    target_low=3.9,
-                    target_high=10.0,
-                )
-                st.plotly_chart(sim_fig, use_container_width=True)
-
-                # Plain-English observational takeaway (non-clinical, zero dosing advice)
-                if nadir_g < 3.9:
-                    st.warning(
-                        f"📉 **Sandbox Observation:** In this hypothetical scenario, the simulated curve dips below the `3.9 mmol/L` target floor (reaching **{nadir_g:.1f} mmol/L**)."
-                    )
-                elif peak_g > 10.0:
-                    in_band_end = "returns inside" if (3.9 <= end_g <= 10.0) else "remains outside"
-                    st.info(
-                        f"📈 **Sandbox Observation:** Projected trajectory crests at **{peak_g:.1f} mmol/L** (+{peak_min} min) and {in_band_end} the `3.9–10.0 mmol/L` band (**{end_g:.1f} mmol/L**) by +{res_bundle['horizon_min']} min."
-                    )
-                else:
-                    st.success(
-                        f"✅ **Sandbox Observation:** Across the full +{res_bundle['horizon_min']}-minute simulation, the projected trajectory stays inside `3.9–10.0 mmol/L` ({nadir_g:.1f}–{peak_g:.1f} mmol/L)."
-                    )
+            csv_bytes = sdf.to_csv(index=False).encode("utf-8")
+            st.download_button(
+                "📥 Export Simulated Trajectory CSV (Research Data)",
+                data=csv_bytes,
+                file_name=f"physion_what_if_{now_aest.strftime('%Y%m%d_%H%M')}.csv",
+                mime="text/csv",
+                key="wb_dl_sim_csv",
+            )

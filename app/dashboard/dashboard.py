@@ -1,32 +1,33 @@
 # app/dashboard/dashboard.py
 """
-Physion — 8-Node Grounded Glucose, 3-Insulin PK (NovoRapid / Toujeo / Levemir) & Fitbit Versa Console.
+Physion — 12-Node Grounded Glucose, 3-Insulin PK (NovoRapid / Toujeo / Levemir), Kinematics & STGNN v4.0 Console.
 STRICTLY FOR PERSONAL TELEMETRY & EXPLORATORY DATA ANALYSIS RESEARCH — NON-CLINICAL.
 """
 import hashlib
 import inspect
 import os
 
-# Keep CPU burst footprint tiny on shared Streamlit Community Cloud containers
+# Keep CPU burst footprint tiny on shared containers during online inference
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
 
 import sys
-import time
 from datetime import datetime, timedelta, timezone
 from typing import Dict
 
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+
 try:
     for _k, _v in st.secrets.items():
         if isinstance(_v, (str, int, float, bool)):
             os.environ.setdefault(str(_k), str(_v))
 except Exception:
     pass
+
 from sqlalchemy import desc
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -38,6 +39,12 @@ from app.anomaly.glycemic_analytics import (
 )
 from app.anomaly.metabolic_correlation import MetabolicCorrelationEngine
 from app.config.settings import settings
+from app.dashboard.human_agp import render_human_centred_agp_console2
+from app.dashboard.human_console import render_human_centred_console1
+from app.dashboard.human_graph import render_human_centred_graph_console3
+from app.dashboard.human_logbook import render_human_centred_logbook_console5
+from app.dashboard.human_workbench import render_human_centred_workbench_console4
+from app.database.archiver import export_daily_historical_snapshot, get_historical_vault_stats
 from app.database.sqlite import SessionLocal, init_db_tables
 from app.graph.physiology_topology import (
     CANONICAL_CAUSAL_EDGES,
@@ -47,11 +54,6 @@ from app.graph.physiology_topology import (
 from app.ingestion.adapters.librelinkup_bridge import LibreLinkUpBridge
 from app.ingestion.adapters.libreview_importer import import_libreview_csv
 from app.ingestion.consumer import process_decoded_envelope
-from app.dashboard.human_console import render_human_centred_console1
-from app.dashboard.human_agp import render_human_centred_agp_console2
-from app.dashboard.human_graph import render_human_centred_graph_console3
-from app.dashboard.human_workbench import render_human_centred_workbench_console4
-from app.dashboard.human_logbook import render_human_centred_logbook_console5
 from app.ml.physion_inference import (
     PhysionGNNInferenceEngine,
     _compute_logged_novorapid_and_carbs_at,
@@ -63,17 +65,17 @@ from app.simulator.metabolic_simulator import (
     CoupledMetabolicTwin,
     compute_scheduled_basal_rates_u_hr,
 )
-from app.database.archiver import export_daily_historical_snapshot, get_historical_vault_stats
 
 
 st.set_page_config(
-    page_title="Physion — Libre 2 Plus, 3-Insulin PK & Fitbit Versa STGNN",
+    page_title="Physion — Libre 2 Plus, 3-Insulin PK & 12-Node STGNN v4.0",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
+
 @st.cache_resource
-def get_cached_stgnn_engine() -> PhysionGNNInferenceEngine:
+def get_cached_stgnn_engine(engine_version: str = "v4.0-11node") -> PhysionGNNInferenceEngine:
     return PhysionGNNInferenceEngine()
 
 
@@ -86,8 +88,6 @@ def render_console1_mrv_summary(
     local_scope: dict,
 ) -> None:
     """Deterministic zero-LLM Monitor / Report / Verify (MRV) briefing for Console 1."""
-    import pandas as pd
-
     g_now = float(latest_row.get("glucose_mmol") or 5.5)
     roc_min = float(
         local_scope.get("kalman_roc")
@@ -132,13 +132,13 @@ def render_console1_mrv_summary(
         or corr.get("classification")
         or "EUGLYCEMIC_STABLE"
     )
-    forecasts = gnn_pred.get("forecasts") or {}
+    forecasts = gnn_pred.get("horizon_forecasts_mmol") or gnn_pred.get("forecasts") or {}
     f30 = forecasts.get("30m") or {}
     f60 = forecasts.get("60m") or {}
-    p10_30 = float(f30.get("p10", g_now))
-    p50_30 = float(f30.get("p50", g_now))
-    p50_60 = float(f60.get("p50", p50_30))
-    p90_60 = float(f60.get("p90", g_now))
+    p10_30 = float(f30.get("p10_mmol", f30.get("p10", g_now)))
+    p50_30 = float(f30.get("p50_mmol", f30.get("p50", g_now)))
+    p50_60 = float(f60.get("p50_mmol", f60.get("p50", p50_30)))
+    p90_60 = float(f60.get("p90_mmol", f60.get("p90", g_now)))
 
     if "local_aest" in cgm_df.columns and len(cgm_df) >= 2:
         span_days = max(
@@ -210,7 +210,7 @@ def render_console1_mrv_summary(
         )
     else:
         verify_bullets.append(
-            "**Pipeline & Twin Provenance:** NODE-01 physical LibreLinkUp stream synced via Neon Postgres; note NODE-07 (Fitbit Versa HR/HRV/METs) currently reflects simulated digital-twin values."
+            "**Pipeline & Twin Provenance:** NODE-01 physical LibreLinkUp stream synced via Self-Hosted PostgreSQL 16 (TLS); note NODE-07 (Fitbit Versa HR/HRV/METs) currently reflects simulated digital-twin values."
         )
 
     with st.container(border=True):
@@ -243,14 +243,14 @@ SLEEP_STAGE_LABELS: Dict[int, str] = {0: "Awake", 1: "REM", 2: "Light", 3: "Deep
 
 
 @st.cache_resource
-def get_local_gnn_engine(engine_version: str = "v3.0-8node") -> PhysionGNNInferenceEngine:
+def get_local_gnn_engine(engine_version: str = "v4.0-11node") -> PhysionGNNInferenceEngine:
     try:
         init_db_tables()
         with SessionLocal() as db:
             seed_physion_profiles_to_db(db)
     except Exception as db_boot_exc:
         st.warning(f"Database initializing or temporarily unreachable: {type(db_boot_exc).__name__}")
-    return get_cached_stgnn_engine()
+    return get_cached_stgnn_engine(engine_version)
 
 
 def safe_gnn_predict(engine: PhysionGNNInferenceEngine, db, tenant_id: str, prefer_real_cgm: bool) -> dict:
@@ -333,17 +333,28 @@ def load_cgm_dataframe(tenant_id: str, limit: int = 2880, origin_filter: str = "
 
 
 @st.cache_data(ttl=30, show_spinner=False)
-def load_latest_8_nodes(tenant_id: str) -> Dict[str, dict]:
+def load_latest_nodes(tenant_id: str) -> Dict[str, dict]:
     snap: Dict[str, dict] = {}
     now_utc = datetime.now(timezone.utc)
+    cutoff_naive = (now_utc - timedelta(hours=24)).replace(tzinfo=None)
     with SessionLocal() as db:
-        recent_events = db.query(MetabolicEventRecord).filter(MetabolicEventRecord.timestamp >= (now_utc - timedelta(hours=24))).all()
+        recent_events = (
+            db.query(MetabolicEventRecord)
+            .filter(MetabolicEventRecord.timestamp >= cutoff_naive)
+            .all()
+        )
         ev_novo, ev_carb = _compute_logged_novorapid_and_carbs_at(now_utc, recent_events)
         toujeo_r, levemir_r = compute_scheduled_basal_rates_u_hr(
             now_utc,
             toujeo_daily_u=settings.TOUJEO_DAILY_UNITS,
             levemir_daily_u=settings.LEVEMIR_DAILY_UNITS,
         )
+
+        extra_compartments = {
+            "NODE-09": "HEPATIC_GLUCONEOGENESIS",
+            "NODE-10": "BIOSENSOR_FILAMENT_QA",
+            "NODE-11": "GLYCEMIC_KINEMATICS_FORCE",
+        }
 
         for nid in PHYSION_NODE_ORDER:
             r = (
@@ -352,11 +363,24 @@ def load_latest_8_nodes(tenant_id: str) -> Dict[str, dict]:
                 .order_by(desc(TelemetryRecord.timestamp), desc(TelemetryRecord.id))
                 .first()
             )
+            default_origin = (
+                "PHYSICAL"
+                if nid == "NODE-10"
+                else (
+                    "MODEL_ESTIMATE"
+                    if nid in ("NODE-02", "NODE-09", "NODE-11")
+                    else (
+                        "SCHEDULED_PK"
+                        if nid in ("NODE-03", "NODE-04", "NODE-05", "NODE-06", "NODE-08")
+                        else "SIMULATED"
+                    )
+                )
+            )
             snap[nid] = {
                 "node_id": nid,
-                "compartment": PHYSION_CANONICAL_NODES.get(nid, nid),
+                "compartment": PHYSION_CANONICAL_NODES.get(nid, extra_compartments.get(nid, nid)),
                 "timestamp": r.timestamp if r else now_utc,
-                "data_origin": r.data_origin if r else ("SCHEDULED_PK" if nid in ("NODE-04", "NODE-05", "NODE-06", "NODE-08") else "SIMULATED"),
+                "data_origin": r.data_origin if r else default_origin,
                 "glucose_mmol": r.glucose_mmol if r else None,
                 "kalman_glucose_mmol": r.kalman_glucose_mmol if r else None,
                 "rate_of_change_mmol_min": r.rate_of_change_mmol_min if r else None,
@@ -383,25 +407,102 @@ def load_latest_8_nodes(tenant_id: str) -> Dict[str, dict]:
     return snap
 
 
-# --- SIDEBAR & QUICK REAL INSULIN / MEAL LOGGER ---
-gnn_engine = get_local_gnn_engine("v3.0-8node")
+# Backwards-compatible alias
+load_latest_8_nodes = load_latest_nodes
 
-st.sidebar.title("Physion")
-st.sidebar.caption("Libre 2 Plus • 3-Insulin PK • Fitbit Versa STGNN")
-st.sidebar.warning(f"**Research Boundary:** {settings.RESEARCH_DISCLAIMER}")
 
-active_tenant = st.sidebar.selectbox("Workspace Profile", ["DEMO-ORG"])
-origin_filter = st.sidebar.selectbox(
-    "Telemetry Provenance Filter",
-    ["REAL_ONLY", "PHYSICAL", "HISTORICAL_IMPORT", "SIMULATED", "ALL"],
-    index=0,
+# ==============================================================================
+# SIDEBAR — HUMAN-CENTRED NAVIGATION, QUICK LOGGING & SYSTEM DRAWER
+# ==============================================================================
+gnn_engine = get_local_gnn_engine("v4.0-11node")
+active_tenant = "DEMO-ORG"
+
+from app.ingestion.polar_accesslink import (
+    get_polar_vault_health,
+    load_polar_nodes_snapshot,
+    start_background_polar_archiver,
+    sync_polar_vantage_m3,
+)
+start_background_polar_archiver(interval_seconds=1800)
+
+st.sidebar.markdown(
+    """
+    <style>
+    .sb-brand-wrap {
+        padding: 2px 0 10px 0;
+        border-bottom: 1px solid #283240;
+        margin-bottom: 12px;
+    }
+    .sb-brand-title {
+        font-size: 1.45rem;
+        font-weight: 800;
+        color: #f0f6fc;
+        letter-spacing: -0.02em;
+        line-height: 1.15;
+    }
+    .sb-brand-sub {
+        font-size: 0.80rem;
+        color: #8b949e;
+        margin-top: 3px;
+    }
+    .sb-obs-pill {
+        display: inline-block;
+        margin-top: 8px;
+        padding: 4px 9px;
+        border-radius: 6px;
+        background: rgba(210, 153, 34, 0.12);
+        border: 1px solid rgba(210, 153, 34, 0.40);
+        color: #e3b341;
+        font-size: 0.74rem;
+        font-weight: 600;
+        line-height: 1.3;
+    }
+    .sb-sec-label {
+        font-size: 0.73rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: #8b98a9;
+        margin: 14px 0 6px 0;
+    }
+    </style>
+    <div class="sb-brand-wrap">
+        <div class="sb-brand-title">Physion</div>
+        <div class="sb-brand-sub">Personal Glucose, Insulin &amp; Wearable Telemetry</div>
+        <div class="sb-obs-pill">🛡️ Observational log &amp; research twin — not for dosing decisions</div>
+    </div>
+    """,
+    unsafe_allow_html=True,
 )
 
+# 1. PRIMARY NAVIGATION (TOP OF SIDEBAR)
+workspace = st.sidebar.radio(
+    "Console Navigation",
+    [
+        "1. Live Glucose & Active Insulin",
+        "2. Trends & Daily Patterns (AGP)",
+        "3. How Systems Interact (Graph)",
+        "4. What-If Explorer & Sensor Sync",
+        "5. Logbook & Dual-Unit Export",
+    ],
+    label_visibility="collapsed",
+)
+
+# 2. VIEW & TIME WINDOW
+st.sidebar.markdown('<div class="sb-sec-label">View &amp; Time Window</div>', unsafe_allow_html=True)
 auto_refresh_60s = st.sidebar.toggle("Live 60s Auto-Refresh", value=True)
 
 history_window_label = st.sidebar.selectbox(
-    "Historical Timeframe",
-    ["Last 12 Hours", "Last 24 Hours", "Last 7 Days", "Last 14 Days", "All Stored History"],
+    "Time Window",
+    [
+        "Last 12 Hours",
+        "Last 24 Hours",
+        "Last 7 Days",
+        "Last 14 Days",
+        "Last 30 Days",
+        "Last 90 Days",
+        "All Stored History",
+    ],
     index=1,
 )
 WINDOW_CONFIG_MAP = {
@@ -409,40 +510,66 @@ WINDOW_CONFIG_MAP = {
     "Last 24 Hours": (24, 3000),
     "Last 7 Days": (168, 15000),
     "Last 14 Days": (336, 30000),
-    "All Stored History": (None, 250000),
+    "Last 30 Days": (720, 60000),
+    "Last 90 Days": (2160, 180000),
+    "All Stored History": (None, 500000),
 }
 selected_hours, selected_row_limit = WINDOW_CONFIG_MAP[history_window_label]
-with SessionLocal() as _vdb:
-    _vault = get_historical_vault_stats(_vdb, tenant_id=active_tenant)
-st.sidebar.caption(
-    f"🗄️ **Permanent SQLite Vault:** `{_vault['real_cgm_records']:,}` real CGM pts "
-    f"(`{_vault['archived_span_days']}d` span retained)"
-)
-if st.sidebar.button("📦 Snapshot Vault Backup Now", width="stretch"):
-    with SessionLocal() as _bdb:
-        snap_path = export_daily_historical_snapshot(_bdb, tenant_id=active_tenant, force=True)
-    st.sidebar.success(f"Archived to `{snap_path}`")
 
-workspace = st.sidebar.radio(
-    "Analytics Console",
-    [
-        "1. Live Glucose, 3-Insulin PK & STGNN",
-        "2. AGP Percentile Ribbons & Variability",
-        "3. 8-Node Causal Graph & Fitbit Versa",
-        "4. Libre 2 Plus Ingestion & Twin Workbench",
-        "5. Dual-Unit Export & Event Log",
-    ],
-)
+# 3. QUICK DAILY LOGGING (RATIO-FREE, OBSERVATIONAL)
+st.sidebar.markdown('<div class="sb-sec-label">Quick Meal &amp; Insulin Log</div>', unsafe_allow_html=True)
 
-st.sidebar.divider()
-st.sidebar.markdown("**Quick Observational Meal & Insulin Log**")
-with st.sidebar.expander("🍽️ Log Carbs + NovoRapid (1U : 10g)", expanded=False):
-    sb_carbs = st.number_input("Meal Carbs (g)", min_value=0.0, max_value=250.0, value=40.0, step=5.0)
-    sb_gi = st.selectbox("GI Speed", ["MEDIUM_GI", "HIGH_GI", "LOW_GI"])
-    default_novo = round(sb_carbs / settings.NOVORAPID_CARB_RATIO_G_PER_U, 1)
-    sb_novo = st.number_input("Injected NovoRapid (U)", min_value=0.0, max_value=40.0, value=default_novo, step=0.5)
-    if st.button("💾 Record Meal & NovoRapid", width="stretch"):
-        now_iso = datetime.now(timezone.utc).isoformat()
+_SB_GI_LABELS = {
+    "Moderate absorption (Balanced / Med GI)": "MEDIUM_GI",
+    "Faster absorption (Quick carbs / High GI)": "HIGH_GI",
+    "Slower absorption (Fibre & protein / Low GI)": "LOW_GI",
+    "Extended meal (High-fat / dual-wave 3–5h)": "EXTENDED_DUAL",
+}
+
+with st.sidebar.expander("🍽️ Log Meal & Rapid Insulin", expanded=False):
+    from app.dashboard.meal_catalog import increment_meal_usage, render_smart_meal_selector_sidebar
+    smart_sel = render_smart_meal_selector_sidebar()
+    if smart_sel.has_selection and smart_sel.total_carbs_g is not None:
+        sb_carbs = float(smart_sel.total_carbs_g)
+    else:
+        st.caption("Or select carbohydrates in 5 g steps:")
+        sb_carbs = float(
+            st.select_slider(
+                "Carbohydrates (g)",
+                options=list(range(0, 185, 5)),
+                value=30,
+                key="sb_fallback_carbs",
+            )
+        )
+    sb_gi_lbl = st.selectbox("Digestion speed", list(_SB_GI_LABELS.keys()), index=0)
+    sb_gi = _SB_GI_LABELS[sb_gi_lbl]
+    sb_dual_wave = st.checkbox(
+        "🍕 High-fat / protein delayed tail (3–5h)",
+        value=(sb_gi == "EXTENDED_DUAL"),
+        key="sb_meal_dual_wave_chk",
+    )
+    sb_novo = st.number_input(
+        "Logged NovoRapid taken (U, 0 if none)",
+        min_value=0.0,
+        max_value=40.0,
+        value=0.0,
+        step=0.5,
+        help="Enter the actual rapid-acting dose you administered (defaults to 0.0 U — Physion does not calculate doses).",
+    )
+    sb_meal_mins_ago = st.number_input(
+        "Minutes ago (0 = just now)",
+        min_value=0,
+        max_value=720,
+        value=0,
+        step=5,
+        key="sb_meal_mins_ago",
+    )
+    if st.button("💾 Save Meal / Insulin Log", width="stretch"):
+        if smart_sel.meal_ids:
+            increment_meal_usage(smart_sel.meal_ids)
+        now_iso = (datetime.now(timezone.utc) - timedelta(minutes=int(sb_meal_mins_ago))).isoformat()
+        eff_gi = "EXTENDED_DUAL" if sb_dual_wave else sb_gi
+        dual_tag = " [DUAL_WAVE]" if sb_dual_wave else ""
         with SessionLocal() as db:
             if sb_carbs > 0:
                 uid_m = "MEAL-" + hashlib.sha1(f"{now_iso}|{sb_carbs}".encode()).hexdigest()[:10]
@@ -456,8 +583,8 @@ with st.sidebar.expander("🍽️ Log Carbs + NovoRapid (1U : 10g)", expanded=Fa
                             "timestamp": now_iso,
                             "event_type": "MEAL",
                             "carbs_g": sb_carbs,
-                            "glycemic_index_class": sb_gi,
-                            "notes": f"Logged with {sb_novo}U NovoRapid",
+                            "glycemic_index_class": eff_gi,
+                            "notes": f"Logged with {sb_novo}U NovoRapid{dual_tag}",
                         },
                     },
                 )
@@ -475,16 +602,17 @@ with st.sidebar.expander("🍽️ Log Carbs + NovoRapid (1U : 10g)", expanded=Fa
                             "insulin_units": sb_novo,
                             "insulin_kind": "RAPID",
                             "insulin_brand": "NOVORAPID",
-                            "notes": f"NovoRapid bolus ({sb_carbs}g carbs)",
+                            "notes": f"NovoRapid bolus ({sb_carbs}g carbs){dual_tag}",
                         },
                     },
                 )
-        st.sidebar.success(f"Logged {sb_carbs:.0f}g + {sb_novo:.1f}U NovoRapid.")
-        st.cache_data.clear(); st.rerun()
+        st.sidebar.success(f"Saved {sb_carbs:.0f} g carbs + {sb_novo:.1f} U NovoRapid.")
+        st.cache_data.clear()
+        st.rerun()
 
-with st.sidebar.expander("💉 Log NovoRapid Only", expanded=False):
+with st.sidebar.expander("💉 Log Rapid Insulin Only", expanded=False):
     sb_novo_only = st.number_input(
-        "Injected NovoRapid (U)",
+        "Logged NovoRapid taken (U)",
         min_value=0.5,
         max_value=40.0,
         value=2.0,
@@ -505,7 +633,7 @@ with st.sidebar.expander("💉 Log NovoRapid Only", expanded=False):
         placeholder="e.g., standalone bolus",
         key="sb_novo_only_note",
     )
-    if st.button("💾 Record NovoRapid Only", width="stretch", key="sb_btn_novo_only"):
+    if st.button("💾 Save Rapid Insulin Log", width="stretch", key="sb_btn_novo_only"):
         ev_dt = datetime.now(timezone.utc) - timedelta(minutes=int(sb_novo_mins_ago))
         ev_iso = ev_dt.isoformat()
         uid_no = "NOVO-" + hashlib.sha1(f"{ev_iso}|{sb_novo_only}|ONLY".encode()).hexdigest()[:10]
@@ -527,13 +655,17 @@ with st.sidebar.expander("💉 Log NovoRapid Only", expanded=False):
                     },
                 },
             )
-        st.sidebar.success(f"Logged {sb_novo_only:.1f}U NovoRapid.")
-        st.cache_data.clear(); st.rerun()
+        st.sidebar.success(f"Saved {sb_novo_only:.1f} U NovoRapid.")
+        st.cache_data.clear()
+        st.rerun()
 
-with st.sidebar.expander("💉 Confirm 8:15 PM Basal (14U Toujeo + 3U Levemir)", expanded=False):
-    st.caption("Two-step confirmation prevents accidental early logging.")
+with st.sidebar.expander(
+    f"🛡️ Confirm Nightly Basal ({settings.TOUJEO_DAILY_UNITS:.0f}U Toujeo + {settings.LEVEMIR_DAILY_UNITS:.0f}U Levemir)",
+    expanded=False,
+):
+    st.caption("8:15 PM AEST schedule — two-step confirmation prevents accidental clicks.")
     sb_toujeo_u = st.number_input(
-        "Toujeo (U)",
+        "Toujeo taken (U)",
         min_value=0.0,
         max_value=80.0,
         value=float(settings.TOUJEO_DAILY_UNITS),
@@ -541,7 +673,7 @@ with st.sidebar.expander("💉 Confirm 8:15 PM Basal (14U Toujeo + 3U Levemir)",
         key="sb_basal_toujeo_u",
     )
     sb_levemir_u = st.number_input(
-        "Levemir (U)",
+        "Levemir taken (U)",
         min_value=0.0,
         max_value=60.0,
         value=float(settings.LEVEMIR_DAILY_UNITS),
@@ -557,12 +689,12 @@ with st.sidebar.expander("💉 Confirm 8:15 PM Basal (14U Toujeo + 3U Levemir)",
         key="sb_basal_mins_ago",
     )
     sb_basal_ack = st.checkbox(
-        "Confirm basal doses have been administered",
+        "Confirm basal doses have been taken",
         value=False,
         key="sb_basal_confirm_chk",
     )
     if st.button(
-        "💾 Record Nightly Basal Doses",
+        "💾 Save Nightly Basal Log",
         width="stretch",
         disabled=not sb_basal_ack,
         key="sb_btn_confirm_basal",
@@ -590,14 +722,20 @@ with st.sidebar.expander("💉 Confirm 8:15 PM Basal (14U Toujeo + 3U Levemir)",
                             },
                         },
                     )
-                    logged_parts.append(f"{units:.1f}U {brand.title()}")
-        st.sidebar.success("Logged basal: " + " + ".join(logged_parts) if logged_parts else "No basal units > 0 selected.")
-        st.cache_data.clear(); st.rerun()
+                    logged_parts.append(f"{units:.1f} U {brand.title()}")
+        st.sidebar.success(
+            "Saved basal: " + " + ".join(logged_parts)
+            if logged_parts
+            else "No basal units > 0 entered."
+        )
+        st.cache_data.clear()
+        st.rerun()
 
-with st.sidebar.expander("🗑️ Undo / Delete Recent Logs", expanded=False):
-    from sqlalchemy import desc as _sb_desc
+with st.sidebar.expander("🗑️ Undo Recent Log Entry", expanded=False):
     from zoneinfo import ZoneInfo as _sb_ZI
+    from sqlalchemy import desc as _sb_desc
     from app.models.orm import MetabolicEventRecord as _SBEventRec
+
     with SessionLocal() as _udb:
         _recent_evs = (
             _udb.query(_SBEventRec)
@@ -611,25 +749,92 @@ with st.sidebar.expander("🗑️ Undo / Delete Recent Logs", expanded=False):
             _ts_utc = _ts.replace(tzinfo=timezone.utc) if _ts.tzinfo is None else _ts.astimezone(timezone.utc)
             _ts_str = _ts_utc.astimezone(_sb_ZI("Australia/Brisbane")).strftime("%-I:%M %p (%d %b)")
             if _ev.carbs_g and float(_ev.carbs_g) > 0:
-                _desc = f"{_ev.carbs_g:.0f}g Carbs ({_ev.glycemic_index_class or 'MEAL'})"
+                _desc = f"{_ev.carbs_g:.0f} g carbs"
             else:
-                _desc = f"{_ev.insulin_brand or _ev.insulin_kind or 'INSULIN'} {_ev.insulin_units or 0:.1f}U"
-            _ev_choices[f"#{_ev.id} · {_ts_str} — {_desc}"] = _ev.id
+                _b_raw = str(_ev.insulin_brand or _ev.insulin_kind or "Insulin")
+                _b_clean = "NovoRapid" if _b_raw.upper() == "NOVORAPID" else _b_raw.title()
+                _desc = f"{_b_clean} {_ev.insulin_units or 0:.1f} U"
+            _ev_choices[f"{_ts_str} — {_desc} (#{_ev.id})"] = _ev.id
     if not _ev_choices:
-        st.caption("No logged events found.")
+        st.caption("No recent log entries found.")
     else:
         _sel_labels = st.multiselect(
-            "Select accidental entry(s) to remove:",
+            "Select entry to remove:",
             options=list(_ev_choices.keys()),
             key="sb_undo_event_multiselect",
         )
-        if _sel_labels and st.button("🗑️ Delete Selected Entry(s)", width="stretch", key="sb_btn_delete_evs"):
+        if _sel_labels and st.button("🗑️ Delete Selected", width="stretch", key="sb_btn_delete_evs"):
             _ids_to_del = [_ev_choices[_lbl] for _lbl in _sel_labels]
             with SessionLocal() as _ddb:
                 _ddb.query(_SBEventRec).filter(_SBEventRec.id.in_(_ids_to_del)).delete(synchronize_session=False)
                 _ddb.commit()
-            st.sidebar.success(f"Removed {len(_ids_to_del)} entry(s) from database.")
-            st.cache_data.clear(); st.rerun()
+            st.sidebar.success(f"Removed {len(_ids_to_del)} entry(s).")
+            st.cache_data.clear()
+            st.rerun()
+
+# 4. SYSTEM, WATCH SYNC & BACKUPS (DEMOTED MAINTENANCE DRAWER)
+with SessionLocal() as _vdb:
+    _vault = get_historical_vault_stats(_vdb, tenant_id=active_tenant)
+
+st.sidebar.markdown('<div class="sb-sec-label">System &amp; Devices</div>', unsafe_allow_html=True)
+with st.sidebar.expander("⚙️ Watch Sync, Backups & Data Source", expanded=False):
+    _vh = get_polar_vault_health()
+    _age_m = _vh.get("minutes_since_last_sync")
+    if _vh.get("is_healthy"):
+        st.caption(
+            f"⌚ **Polar Vantage M3:** Active · `{_vh['total_vault_rows']:,}` rows · synced `{_age_m:.0f}m ago`"
+        )
+    elif _age_m is not None:
+        st.warning(f"⌚ Polar sync was {_age_m:.0f}m ago (>6h).")
+    else:
+        st.caption("⌚ Polar Vantage M3 archive initializing...")
+
+    if st.button("🔄 Sync Polar Watch (27-Day Buffer)", width="stretch", key="sb_btn_polar_sync"):
+        _p_res = sync_polar_vantage_m3(days_back=27, trigger_source="SIDEBAR_MANUAL")
+        if _p_res.get("status") == "ok":
+            st.success(f"Synced {_p_res.get('upserted_rows', 0)} Polar records ({_p_res.get('total_vault_rows', 0):,} total).")
+            st.rerun()
+        else:
+            st.warning(_p_res.get("message", "Polar sync returned a warning."))
+
+    st.divider()
+    st.caption(
+        f"🗄️ **Sensor Archive:** `{_vault['real_cgm_records']:,}` real CGM readings (`{_vault['archived_span_days']}d` span)"
+    )
+    if st.button("📦 Backup Archive Snapshot (Parquet)", width="stretch", key="sb_btn_parquet_snap"):
+        with SessionLocal() as _bdb:
+            snap_path = export_daily_historical_snapshot(_bdb, tenant_id=active_tenant, force=True)
+        pq_path = None
+        try:
+            from app.ml.forecast_audit import export_zstd_parquet_cold_archive
+            _all_cgm = load_cgm_dataframe(active_tenant, limit=500000, origin_filter="REAL_ONLY")
+            pq_path = export_zstd_parquet_cold_archive(_all_cgm, tenant_id=active_tenant)
+        except Exception:
+            pq_path = None
+        st.success(f"Saved backup to `{pq_path or snap_path}`")
+
+    st.divider()
+    _ORIGIN_LABELS = {
+        "Real sensor & imported history (Recommended)": "REAL_ONLY",
+        "Live LibreLinkUp stream only": "PHYSICAL",
+        "LibreView CSV imports only": "HISTORICAL_IMPORT",
+        "Simulated research stream only": "SIMULATED",
+        "All streams (Real + Simulated)": "ALL",
+    }
+    _orig_choice = st.selectbox(
+        "Data source filter (advanced)",
+        options=list(_ORIGIN_LABELS.keys()),
+        index=0,
+        help="Keep on 'Real sensor & imported history' for normal everyday viewing.",
+    )
+    origin_filter = _ORIGIN_LABELS[_orig_choice]
+
+    _p_nodes = load_polar_nodes_snapshot()
+    if _p_nodes:
+        with st.popover("⌚ View Latest Polar Watch Channels"):
+            for _pn in _p_nodes:
+                _pv_str = f"{_pn['primary_value']:.1f} {_pn['unit']}" if _pn["primary_value"] is not None else "Awaiting first sleep/test"
+                st.caption(f"**{_pn['node_name']}**: `{_pv_str}`")
 
 
 st.caption(
@@ -637,107 +842,113 @@ st.caption(
     f"Nightly Basal Schedule: **20:15 AEST (`14U` Toujeo + `3U` Levemir)**"
 )
 
-cgm_df = load_cgm_dataframe(active_tenant, limit=selected_row_limit, origin_filter=origin_filter)
-if not cgm_df.empty and selected_hours is not None:
-    cutoff_ts = cgm_df["timestamp"].max() - pd.Timedelta(hours=selected_hours)
-    cgm_df = cgm_df[cgm_df["timestamp"] >= cutoff_ts].reset_index(drop=True)
-prefer_real_in_gnn = origin_filter in ("REAL_ONLY", "PHYSICAL", "HISTORICAL_IMPORT")
 
+def _render_active_workspace() -> None:
+    cgm_df = load_cgm_dataframe(active_tenant, limit=selected_row_limit, origin_filter=origin_filter)
+    if not cgm_df.empty and selected_hours is not None:
+        cutoff_ts = cgm_df["timestamp"].max() - pd.Timedelta(hours=selected_hours)
+        cgm_df = cgm_df[cgm_df["timestamp"] >= cutoff_ts].reset_index(drop=True)
+    prefer_real_in_gnn = origin_filter in ("REAL_ONLY", "PHYSICAL", "HISTORICAL_IMPORT")
 
-# ==============================================================================
-# 1. LIVE GLUCOSE HERO, 3-INSULIN PK & STGNN FORECAST
-# ==============================================================================
-if workspace.startswith("1."):
-    st.markdown("### Personal Glucose & Digital Twin Companion")
+    # 1. LIVE GLUCOSE HERO, 3-INSULIN PK & STGNN FORECAST
+    if workspace.startswith("1."):
+        st.markdown("### Personal Glucose & Digital Twin Companion")
+        if cgm_df.empty:
+            st.info(f"No CGM telemetry matches filter `{origin_filter}`.")
+        else:
+            latest = cgm_df.iloc[-1]
+            metrics = compute_glycemic_summary_metrics(cgm_df["glucose_mmol"])
+            snap8 = load_latest_nodes(active_tenant)
+            with SessionLocal() as db:
+                gnn_pred = safe_gnn_predict(
+                    gnn_engine, db, tenant_id=active_tenant, prefer_real_cgm=prefer_real_in_gnn
+                )
+                corr = MetabolicCorrelationEngine(db, tenant_id=active_tenant).evaluate_current_state()
 
-    if cgm_df.empty:
-        st.info(f"No CGM telemetry matches filter `{origin_filter}`.")
-    else:
-        latest = cgm_df.iloc[-1]
-        metrics = compute_glycemic_summary_metrics(cgm_df["glucose_mmol"])
-        snap8 = load_latest_8_nodes(active_tenant)
-        with SessionLocal() as db:
-            gnn_pred = safe_gnn_predict(gnn_engine, db, tenant_id=active_tenant, prefer_real_cgm=prefer_real_in_gnn)
-            corr = MetabolicCorrelationEngine(db, tenant_id=active_tenant).evaluate_current_state()
+            g_val = latest["glucose_mmol"]
+            mgdl_val = latest["glucose_mgdl"]
+            roc_val = latest["rate_of_change_mmol_min"]
+            glyph = ARROW_GLYPHS.get(str(latest["trend_arrow"] or "NOT_COMPUTABLE"), "•")
+            wear_h = float(latest["elapsed_wear_hours"] or 72.0)
+            wear_day = int(latest["wear_day"] or min(15, int(wear_h // 24) + 1))
+            rem_days = max(0.0, 15.0 - wear_h / 24.0)
 
-        g_val = latest["glucose_mmol"]
-        mgdl_val = latest["glucose_mgdl"]
-        roc_val = latest["rate_of_change_mmol_min"]
-        glyph = ARROW_GLYPHS.get(str(latest["trend_arrow"] or "NOT_COMPUTABLE"), "•")
-        wear_h = float(latest["elapsed_wear_hours"] or 72.0)
-        wear_day = int(latest["wear_day"] or min(15, int(wear_h // 24) + 1))
-        rem_days = max(0.0, 15.0 - wear_h / 24.0)
+            novo_iob = snap8["NODE-04"]["novorapid_iob_u"] or 0.0
+            toujeo_r = snap8["NODE-05"]["toujeo_basal_u_hr"] or 0.0
+            levemir_r = snap8["NODE-06"]["levemir_basal_u_hr"] or 0.0
 
-        novo_iob = snap8["NODE-04"]["novorapid_iob_u"] or 0.0
-        toujeo_r = snap8["NODE-05"]["toujeo_basal_u_hr"] or 0.0
-        levemir_r = snap8["NODE-06"]["levemir_basal_u_hr"] or 0.0
+            render_human_centred_console1(
+                latest_row=latest,
+                cgm_df=cgm_df,
+                wear_h=wear_h,
+                gnn_pred=gnn_pred,
+                corr=corr,
+                local_scope={**globals(), **locals()},
+            )
 
-        render_human_centred_console1(
-            latest_row=latest,
+    # 2. AGP PERCENTILE RIBBONS, KINEMATICS, GRI & ROBUST VARIABILITY
+    elif workspace.startswith("2."):
+        render_human_centred_agp_console2(
             cgm_df=cgm_df,
-            wear_h=wear_h,
-            gnn_pred=gnn_pred,
-            corr=corr,
-            local_scope=dict(locals()),
+            local_scope={**globals(), **locals()},
+        )
+
+    # 3. 3D 11-NODE CAUSAL GRAPH, 3-INSULIN PK & KINEMATIC STGNN
+    elif workspace.startswith("3."):
+        _c3_latest = cgm_df.iloc[-1] if not cgm_df.empty else None
+        _c3_wear_h = float(
+            (
+                _c3_latest.get("elapsed_wear_hours")
+                if hasattr(_c3_latest, "get") and _c3_latest.get("elapsed_wear_hours") is not None
+                else None
+            )
+            or (
+                _c3_latest.get("sensor_wear_hours")
+                if hasattr(_c3_latest, "get") and _c3_latest.get("sensor_wear_hours") is not None
+                else None
+            )
+            or 72.0
+        )
+        snap8 = load_latest_nodes(active_tenant)
+        with SessionLocal() as _c3_db:
+            _c3_gnn = safe_gnn_predict(gnn_engine, _c3_db, active_tenant, prefer_real_in_gnn)
+            _c3_corr = MetabolicCorrelationEngine(_c3_db, tenant_id=active_tenant).evaluate_current_state()
+        render_human_centred_graph_console3(
+            latest_row=_c3_latest,
+            cgm_df=cgm_df,
+            wear_h=_c3_wear_h,
+            gnn_pred=_c3_gnn or {},
+            corr=_c3_corr or {},
+            local_scope={**globals(), **locals()},
+        )
+
+    # 4. LIBRE 2 PLUS INGESTION & DIGITAL TWIN WORKBENCH
+    elif workspace.startswith("4."):
+        render_human_centred_workbench_console4(
+            cgm_df=cgm_df,
+            SessionLocal=SessionLocal,
+            import_libreview_csv_fn=import_libreview_csv,
+            LibreLinkUpBridge_cls=LibreLinkUpBridge,
+            active_tenant=active_tenant,
+            vault_stats=_vault or {},
+            local_scope={**globals(), **locals()},
+        )
+
+    # 5. DUAL-UNIT EXPORT & METABOLIC EVENT LOG
+    else:
+        render_human_centred_logbook_console5(
+            cgm_df=cgm_df,
+            SessionLocal=SessionLocal,
+            active_tenant=active_tenant,
+            local_scope={**globals(), **locals()},
         )
 
 
-# ==============================================================================
-# 2. AGP PERCENTILE RIBBONS & ROBUST VARIABILITY
-# ==============================================================================
-elif workspace.startswith("2."):
-    render_human_centred_agp_console2(
-        cgm_df=cgm_df,
-        local_scope=dict(locals()),
-    )
-# ==============================================================================
-# 3. 8-NODE CAUSAL GRAPH, 3-INSULIN PK & FITBIT VERSA READINESS
-# ==============================================================================
-elif workspace.startswith("3."):
-    _c3_scope = dict(locals())
-    _c3_df = _c3_scope.get('cgm_df')
-    _c3_latest = _c3_scope.get('latest')
-    if _c3_latest is None and _c3_df is not None and not _c3_df.empty:
-        _c3_latest = _c3_df.iloc[-1]
-    _c3_wear_h = float(_c3_scope.get('wear_h') or (_c3_latest.get('sensor_wear_hours', 0.0) if hasattr(_c3_latest, 'get') else 0.0) or 0.0)
-    _c3_gnn = _c3_scope.get('gnn_pred')
-    if _c3_gnn is None and 'safe_gnn_predict' in _c3_scope and 'gnn_engine' in _c3_scope:
-        with SessionLocal() as _c3_db:
-            _c3_gnn = safe_gnn_predict(_c3_scope['gnn_engine'], _c3_db, _c3_scope.get('active_tenant', 'DEMO-ORG'), _c3_scope.get('prefer_real_cgm', True))
-    _c3_corr = _c3_scope.get('corr') or {}
-    render_human_centred_graph_console3(
-        latest_row=_c3_latest,
-        cgm_df=_c3_df,
-        wear_h=_c3_wear_h,
-        gnn_pred=_c3_gnn or {},
-        corr=_c3_corr,
-        local_scope=_c3_scope,
-    )
-# ==============================================================================
-# 4. LIBRE 2 PLUS INGESTION & DIGITAL TWIN WORKBENCH
-# ==============================================================================
-elif workspace.startswith("4."):
-    _c4_scope = dict(locals())
-    render_human_centred_workbench_console4(
-        cgm_df=_c4_scope.get('cgm_df'),
-        SessionLocal=SessionLocal,
-        import_libreview_csv_fn=import_libreview_csv,
-        LibreLinkUpBridge_cls=LibreLinkUpBridge,
-        active_tenant=_c4_scope.get('active_tenant', 'DEMO-ORG'),
-        vault_stats=_c4_scope.get('_vault') or {},
-        local_scope=_c4_scope,
-    )
-# ==============================================================================
-# 5. DUAL-UNIT EXPORT & METABOLIC EVENT LOG
-# ==============================================================================
-else:
-    _c5_scope = dict(locals())
-    render_human_centred_logbook_console5(
-        cgm_df=_c5_scope.get('cgm_df'),
-        SessionLocal=SessionLocal,
-        active_tenant=_c5_scope.get('active_tenant'),
-        local_scope=_c5_scope,
-    )
 if auto_refresh_60s:
-    time.sleep(60)
-    st.cache_data.clear(); st.rerun()
+    @st.fragment(run_every="60s")
+    def _live_auto_fragment() -> None:
+        _render_active_workspace()
+
+    _live_auto_fragment()
+else:
+    _render_active_workspace()

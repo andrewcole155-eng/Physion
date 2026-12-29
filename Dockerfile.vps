@@ -18,7 +18,7 @@ RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/wh
 RUN pip install --no-cache-dir \
     fastapi uvicorn pydantic pydantic-settings sqlalchemy psycopg2-binary \
     pandas numpy scipy pyarrow plotly streamlit \
-    paho-mqtt httpx python-jose neo4j pika
+    paho-mqtt httpx python-jose PyJWT neo4j pika
 
 COPY app ./app
 COPY scripts ./scripts

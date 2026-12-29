@@ -79,3 +79,38 @@ if __name__ == "__main__":
         reload=True,
         reload_dirs=["app"],
     )
+
+# --- Polar AccessLink v3 Webhook Receiver ---
+from fastapi import Header, HTTPException, Request
+import hashlib
+import hmac
+import os
+
+@app.post("/webhook/polar")
+async def polar_accesslink_webhook(
+    request: Request,
+    polar_signature: str | None = Header(default=None, alias="Polar-Signature"),
+):
+    raw_body = await request.body()
+    webhook_secret = os.getenv("POLAR_WEBHOOK_SECRET", "").strip()
+    if webhook_secret:
+        if not polar_signature:
+            raise HTTPException(status_code=401, detail="Missing Polar-Signature")
+        expected = hmac.new(webhook_secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected, polar_signature.strip()):
+            raise HTTPException(status_code=403, detail="Invalid Polar-Signature")
+
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+
+    if payload.get("event") == "PING":
+        return {"status": "ok", "event": "PING"}
+
+    try:
+        from app.ingestion.polar_accesslink import sync_polar_vantage_m3
+        res = sync_polar_vantage_m3(days_back=2, trigger_source="POLAR_WEBHOOK")
+        return {"status": "ok", "sync": res.get("status", "triggered")}
+    except Exception as exc:
+        return {"status": "accepted_with_warning", "detail": str(exc)}

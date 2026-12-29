@@ -58,7 +58,7 @@ def initialize_all(drop_existing: bool = True, skip_neo4j: bool = False):
         import app.models.orm  # noqa: F401
         Base.metadata.drop_all(bind=engine)
 
-    init_db_tables()
+    init_db_tables(force=True)
     seed_database()
     seed_physion_defaults()
     logger.info("Relational tables (telemetry_records, metabolic_events, sensor_sessions) initialized.")

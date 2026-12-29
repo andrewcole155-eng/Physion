@@ -22,7 +22,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.config.settings import settings
 from app.database.archiver import export_daily_historical_snapshot, get_historical_vault_stats
-from app.database.sqlite import SessionLocal, init_db_tables
+from app.database.sqlite import SessionLocal, engine, init_db_tables, is_sqlite
 from app.ingestion.adapters.librelinkup_bridge import LibreLinkUpBridge
 from app.ingestion.consumer import process_decoded_envelope
 from app.models.orm import SensorSessionRecord, TelemetryRecord
@@ -104,7 +104,7 @@ def run_poller(once: bool = False, interval_seconds: int = 60) -> None:
         seed_physion_profiles_to_db(db)
         vault = get_historical_vault_stats(db)
         logger.info(
-            f"Permanent SQLite Vault active (`data/physion.db`): "
+            f"Permanent {'SQLite' if is_sqlite else 'PostgreSQL 16'} Vault active: "
             f"{vault['real_cgm_records']} real CGM readings across {vault['archived_span_days']} days."
         )
 
@@ -202,6 +202,7 @@ def run_poller(once: bool = False, interval_seconds: int = 60) -> None:
 
             except Exception as exc:
                 logger.error(f"LibreLinkUp poll failed: {exc} (retrying in {backoff_s}s)")
+                engine.dispose()
                 if once:
                     raise
                 time.sleep(backoff_s)

@@ -22,3 +22,6 @@ data/exports/pre_audit_backup_*/
 data/exports/archived_*/
 data/exports/physion_gnn_prev.pth
 docker/postgres/tls/
+docker/postgres/.backup_passphrase
+**/.pg_secrets*
+**/.backup_passphrase*

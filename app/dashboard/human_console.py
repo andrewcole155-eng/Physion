@@ -63,200 +63,215 @@ class GlucoseInterpretation:
     forecast_60m_p90: Optional[float] = None
     forecast_is_uncertain: bool = False
     warnings: List[str] = field(default_factory=list)
+    # Human-Centred Redesign structured transparency & progressive disclosure fields
+    sensor_connection_state: str = "Live sensor data"
+    sensor_quality_label: str = "Reliable signal"
+    is_unreliable_sensor: bool = False
+    action_category_badge: str = "Informational observation"   # Informational observation | Monitoring reminder | Safety alert
+    action_why_status: str = ""
+    prediction_summary_plain: str = ""
+    prediction_confidence_plain: str = ""
+    technical_drivers_list: List[str] = field(default_factory=list)
+    historical_context_note: str = ""
+    meal_period_label: str = ""
 
 
 def inject_accessible_console_css() -> None:
-    """Applies readable typography, high-contrast dark theme cards, and generous spacing."""
+    """Injects accessible WCAG-AA high-contrast, low-cognitive-load typography & layout CSS (15-16px body)."""
     st.markdown(
         """
         <style>
-        .hc-banner-row {
+        .hc-status-strip {
             display: flex;
             flex-wrap: wrap;
-            align-items: center;
             justify-content: space-between;
-            gap: 10px;
-            padding: 10px 16px;
-            border-radius: 10px;
+            align-items: center;
+            gap: 12px;
+            padding: 12px 18px;
+            margin-bottom: 18px;
             background: #161b22;
             border: 1px solid #30363d;
-            margin-bottom: 16px;
+            border-radius: 12px;
             font-size: 0.96rem;
+            line-height: 1.5;
             color: #e6edf3;
         }
         .hc-badge {
             display: inline-flex;
             align-items: center;
             gap: 6px;
-            padding: 5px 12px;
+            padding: 4px 11px;
             border-radius: 999px;
-            font-weight: 700;
-            font-size: 0.88rem;
-            letter-spacing: 0.02em;
+            font-weight: 600;
+            font-size: 0.90rem;
+            letter-spacing: 0.01em;
         }
-        .hc-badge-real {
-            background: rgba(46, 160, 67, 0.20);
-            color: #7ee787;
-            border: 1px solid #2ea043;
-        }
-        .hc-badge-simulated {
-            background: rgba(56, 139, 253, 0.22);
-            color: #79c0ff;
-            border: 1px solid #388bfd;
-        }
-        .hc-badge-warning {
-            background: rgba(210, 153, 34, 0.22);
-            color: #e3b341;
-            border: 1px solid #d29922;
-        }
-        .hc-badge-unavailable {
-            background: rgba(248, 81, 73, 0.22);
-            color: #ffa198;
-            border: 1px solid #f85149;
+        .hc-badge-real { background: rgba(46, 160, 67, 0.18); color: #7ee787; border: 1px solid rgba(126, 231, 135, 0.45); }
+        .hc-badge-warning { background: rgba(210, 153, 34, 0.20); color: #f2cc60; border: 1px solid rgba(242, 204, 96, 0.50); }
+        .hc-badge-unavailable { background: rgba(248, 81, 73, 0.20); color: #ffa198; border: 1px solid rgba(255, 161, 152, 0.55); }
+        .hc-badge-simulated { background: rgba(163, 113, 247, 0.20); color: #d2a8ff; border: 1px solid rgba(210, 168, 255, 0.50); }
+        .hc-prov-tag {
+            display: inline-block;
+            padding: 2px 9px;
+            border-radius: 6px;
+            font-size: 0.84rem;
+            font-weight: 600;
+            background: rgba(110, 118, 129, 0.22);
+            color: #e6edf3;
+            border: 1px solid rgba(139, 148, 158, 0.38);
         }
         .hc-hero-card {
-            background: linear-gradient(180deg, #161b22 0%, #0d1117 100%);
+            background: linear-gradient(180deg, #161b22 0%, #11161d 100%);
             border: 1px solid #30363d;
             border-radius: 16px;
             padding: 24px 28px;
-            margin-bottom: 18px;
+            margin-bottom: 22px;
+            box-shadow: 0 4px 18px rgba(0, 0, 0, 0.22);
         }
         .hc-eyebrow {
-            font-size: 0.92rem;
+            font-size: 0.88rem;
             font-weight: 700;
-            letter-spacing: 0.08em;
             text-transform: uppercase;
-            color: #8b949e;
-            margin-bottom: 6px;
+            letter-spacing: 0.06em;
+            color: #b1bac4;
+            margin-bottom: 8px;
         }
         .hc-glucose-row {
             display: flex;
             flex-wrap: wrap;
             align-items: baseline;
             gap: 18px;
-            margin: 4px 0 10px 0;
+            margin-bottom: 12px;
         }
         .hc-glucose-value {
-            font-size: 3.35rem;
+            font-size: 3.85rem;
             font-weight: 800;
-            line-height: 1.08;
+            line-height: 1.05;
             color: #ffffff;
+            letter-spacing: -0.02em;
         }
         .hc-glucose-unit {
-            font-size: 1.45rem;
-            font-weight: 600;
+            font-size: 1.35rem;
+            font-weight: 500;
             color: #c9d1d9;
+            margin-left: 6px;
         }
         .hc-trend-pill {
             display: inline-flex;
             align-items: center;
             gap: 8px;
-            padding: 7px 16px;
-            border-radius: 10px;
+            padding: 8px 16px;
             background: #21262d;
-            border: 1px solid #3d444d;
-            font-size: 1.20rem;
+            border: 1px solid #484f58;
+            border-radius: 999px;
+            font-size: 1.15rem;
             font-weight: 700;
             color: #f0f6fc;
         }
-        .hc-range-line {
-            font-size: 1.15rem;
-            font-weight: 600;
-            color: #e6edf3;
-            margin: 8px 0 6px 0;
-            line-height: 1.45;
+        .hc-range-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 14px;
+            border-radius: 8px;
+            font-size: 1.02rem;
+            font-weight: 700;
+            margin-bottom: 10px;
         }
-        .hc-meta-line {
+        .hc-range-in { background: rgba(46, 160, 67, 0.16); color: #7ee787; border: 1px solid rgba(126, 231, 135, 0.40); }
+        .hc-range-above { background: rgba(210, 153, 34, 0.18); color: #f2cc60; border: 1px solid rgba(242, 204, 96, 0.45); }
+        .hc-range-below { background: rgba(248, 81, 73, 0.20); color: #ffa198; border: 1px solid rgba(255, 161, 152, 0.55); }
+        .hc-range-unknown { background: rgba(110, 118, 129, 0.20); color: #c9d1d9; border: 1px solid rgba(139, 148, 158, 0.45); }
+        .hc-meta-grid {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 18px;
             font-size: 0.98rem;
-            color: #b1bac4;
-            margin-top: 4px;
+            line-height: 1.55;
+            color: #d0d7de;
+            margin-top: 6px;
         }
         .hc-panel {
             background: #161b22;
             border: 1px solid #30363d;
             border-radius: 14px;
-            padding: 20px 22px;
+            padding: 22px 24px;
             height: 100%;
-            margin-bottom: 14px;
+            margin-bottom: 18px;
         }
         .hc-panel-title {
-            font-size: 1.12rem;
+            font-size: 1.24rem;
             font-weight: 700;
-            color: #f0f6fc;
-            margin-bottom: 10px;
+            color: #ffffff;
+            margin-bottom: 12px;
+            line-height: 1.35;
         }
         .hc-panel-body {
-            font-size: 1.05rem;
-            line-height: 1.58;
+            font-size: 1.00rem;
+            line-height: 1.62;
             color: #e6edf3;
         }
-        .hc-action-NO_ACTION {
-            border-left: 6px solid #2ea043;
-            background: rgba(46, 160, 67, 0.08);
+        .hc-pred-box {
+            margin-top: 16px;
+            padding: 14px 16px;
+            background: #0d1117;
+            border: 1px solid #30363d;
+            border-radius: 10px;
+            font-size: 0.96rem;
+            line-height: 1.55;
+            color: #e6edf3;
         }
-        .hc-action-KEEP_AN_EYE {
-            border-left: 6px solid #d29922;
-            background: rgba(210, 153, 34, 0.10);
-        }
-        .hc-action-ATTENTION_REQUIRED {
-            border-left: 6px solid #f85149;
-            background: rgba(248, 81, 73, 0.11);
-        }
-        .hc-action-DATA_UNAVAILABLE {
-            border-left: 6px solid #8b949e;
-            background: rgba(139, 148, 158, 0.12);
-        }
+        .hc-action-NO_ACTION, .hc-action-ALL_STABLE { border-left: 5px solid #3fb950; }
+        .hc-action-KEEP_AN_EYE, .hc-action-CHANGING_QUICKLY, .hc-action-MORE_INFO { border-left: 5px solid #d29922; }
+        .hc-action-ATTENTION_REQUIRED, .hc-action-DATA_UNAVAILABLE { border-left: 5px solid #f85149; }
         .hc-action-badge {
-            display: inline-block;
-            font-size: 1.04rem;
-            font-weight: 800;
-            letter-spacing: 0.03em;
-            margin-bottom: 8px;
+            font-size: 1.22rem;
+            font-weight: 700;
             color: #ffffff;
+            margin-bottom: 10px;
         }
         .hc-next-check {
-            margin-top: 12px;
-            padding-top: 10px;
-            border-top: 1px solid rgba(240, 246, 252, 0.12);
-            font-size: 0.98rem;
-            color: #c9d1d9;
+            margin-top: 14px;
+            padding-top: 12px;
+            border-top: 1px solid #30363d;
+            font-size: 0.96rem;
+            color: #d0d7de;
+            line-height: 1.5;
         }
-        .hc-stat-card {
+        .hc-section-heading {
+            font-size: 1.28rem;
+            font-weight: 700;
+            color: #f0f6fc;
+            margin-top: 26px;
+            margin-bottom: 6px;
+        }
+        .hc-section-subtitle {
+            font-size: 0.97rem;
+            color: #c9d1d9;
+            margin-bottom: 16px;
+            line-height: 1.55;
+        }
+        .hc-factor-card {
             background: #161b22;
             border: 1px solid #30363d;
             border-radius: 12px;
             padding: 16px 18px;
-            margin-bottom: 10px;
-        }
-        .hc-stat-label {
+            margin-bottom: 12px;
             font-size: 0.96rem;
-            font-weight: 600;
-            color: #b1bac4;
-            margin-bottom: 4px;
+            line-height: 1.55;
+            color: #e6edf3;
         }
-        .hc-stat-val {
-            font-size: 1.75rem;
-            font-weight: 800;
-            color: #ffffff;
-            line-height: 1.2;
-        }
-        .hc-stat-sub {
-            font-size: 0.92rem;
-            color: #8b949e;
-            margin-top: 5px;
-            line-height: 1.4;
-        }
-        .hc-section-heading {
-            font-size: 1.32rem;
-            font-weight: 700;
-            color: #f0f6fc;
-            margin: 22px 0 6px 0;
-        }
-        .hc-section-subtitle {
-            font-size: 0.98rem;
-            color: #b1bac4;
-            margin-bottom: 14px;
+        .hc-factor-meta {
+            margin-top: 10px;
+            padding-top: 10px;
+            border-top: 1px solid #21262d;
+            font-size: 0.90rem;
+            color: #c9d1d9;
             line-height: 1.5;
+        }
+        @media (max-width: 768px) {
+            .hc-glucose-value { font-size: 3.0rem; }
+            .hc-hero-card, .hc-panel { padding: 18px; }
         }
         </style>
         """,
@@ -264,69 +279,104 @@ def inject_accessible_console_css() -> None:
     )
 
 
-def _resolve_forecasts_map(
-    gnn_pred: Optional[dict],
-) -> Dict[int, Tuple[Optional[float], Optional[float], Optional[float]]]:
-    """Extracts {15: (p10, p50, p90), 30: (p10, p50, p90), 60: (p10, p50, p90)} from `horizon_forecasts_mmol`."""
-    out: Dict[int, Tuple[Optional[float], Optional[float], Optional[float]]] = {}
-    if not isinstance(gnn_pred, dict) or not gnn_pred:
-        return out
+def _resolve_forecasts_map(gnn_pred: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """Normalizes STGNN horizon dictionaries across `horizon_forecasts_mmol`, `horizon_forecasts`, and `forecasts`."""
+    if not isinstance(gnn_pred, dict):
+        return {}
 
-    container = (
-        gnn_pred.get("horizon_forecasts_mmol")
-        or gnn_pred.get("forecasts")
-        or gnn_pred.get("horizon_forecasts")
-    )
-    if not isinstance(container, dict):
-        return out
+    raw_map: Any = None
+    for k in ("horizon_forecasts_mmol", "horizon_forecasts", "forecasts", "quantiles"):
+        cand = gnn_pred.get(k)
+        if isinstance(cand, dict) and cand:
+            raw_map = cand
+            break
 
-    for h in (15, 30, 60):
-        entry = container.get(f"{h}m") or container.get(str(h))
-        if not isinstance(entry, dict):
-            continue
-        p10 = entry.get("p10_mmol") if entry.get("p10_mmol") is not None else entry.get("p10")
-        p50 = entry.get("p50_mmol") if entry.get("p50_mmol") is not None else entry.get("p50")
-        p90 = entry.get("p90_mmol") if entry.get("p90_mmol") is not None else entry.get("p90")
-        try:
-            p50_f = float(p50) if p50 is not None else None
-            p10_f = float(p10) if p10 is not None else p50_f
-            p90_f = float(p90) if p90 is not None else p50_f
-            if p50_f is not None and np.isfinite(p50_f):
-                out[h] = (p10_f, p50_f, p90_f)
-        except (TypeError, ValueError):
-            continue
+    out: Dict[str, Dict[str, Any]] = {}
+    if isinstance(raw_map, dict):
+        for hk, hv in raw_map.items():
+            if not isinstance(hv, dict):
+                continue
+            hk_norm = str(hk).strip().lower().replace("min", "m")
+            if hk_norm in ("15", "15m", "+15m"):
+                out["15m"] = hv
+            elif hk_norm in ("30", "30m", "+30m"):
+                out["30m"] = hv
+            elif hk_norm in ("60", "60m", "+60m"):
+                out["60m"] = hv
+            elif hk_norm in ("90", "90m", "+90m"):
+                out["90m"] = hv
+            elif hk_norm in ("120", "120m", "+120m"):
+                out["120m"] = hv
+            else:
+                out[str(hk)] = hv
+
+    # Flat-key fallback if a caller passes forecast_30m_mmol / p50_30m directly on gnn_pred
+    if "30m" not in out and gnn_pred.get("forecast_30m_mmol") is not None:
+        out["30m"] = {
+            "p10_mmol": gnn_pred.get("forecast_30m_p10"),
+            "p50_mmol": gnn_pred.get("forecast_30m_mmol"),
+            "p90_mmol": gnn_pred.get("forecast_30m_p90"),
+        }
+    if "60m" not in out and gnn_pred.get("forecast_60m_mmol") is not None:
+        out["60m"] = {
+            "p10_mmol": gnn_pred.get("forecast_60m_p10"),
+            "p50_mmol": gnn_pred.get("forecast_60m_mmol"),
+            "p90_mmol": gnn_pred.get("forecast_60m_p90"),
+        }
     return out
 
 
-def _extract_quantile_triplet(
-    horizon_dict: Optional[dict],
-) -> Tuple[Optional[float], Optional[float], Optional[float]]:
+def _extract_quantile_triplet(horizon_dict: Any) -> Tuple[Optional[float], Optional[float], Optional[float]]:
+    """Extracts (p10, p50, p90) floats safely across both `p50` and `p50_mmol` dictionary conventions."""
     if not isinstance(horizon_dict, dict):
         return None, None, None
-    return _resolve_forecasts_map({"horizon_forecasts_mmol": {"30m": horizon_dict}}).get(
-        30, (None, None, None)
+
+    def _gf(*keys: str) -> Optional[float]:
+        for k in keys:
+            v = horizon_dict.get(k)
+            if v is not None:
+                try:
+                    fv = float(v)
+                    if np.isfinite(fv):
+                        return fv
+                except (TypeError, ValueError):
+                    pass
+        return None
+
+    return (
+        _gf("p10_mmol", "p10", "q10"),
+        _gf("p50_mmol", "p50", "q50", "median"),
+        _gf("p90_mmol", "p90", "q90"),
     )
 
 
 def _classify_movement(roc_mmol_min: Optional[float]) -> Tuple[str, str, str]:
-    """Maps rate of change (mmol/L/min) to (arrow, short_direction, plain_english_rate)."""
+    """
+    Maps rate of change (mmol/L/min) to (arrow, clear_status_label, plain_english_rate).
+    Thresholds:
+      >= 0.110 mmol/L/min (6.6 mmol/L/hr): Rising quickly / Falling quickly
+      >= 0.060 mmol/L/min (3.6 mmol/L/hr): Rising / Falling (noticeable pace — never called 'steadily')
+      >= 0.025 mmol/L/min (1.5 mmol/L/hr): Rising slowly / Falling slowly
+      <  0.025 mmol/L/min: Stable
+    """
     if roc_mmol_min is None or not np.isfinite(roc_mmol_min):
-        return "?", "Trend unavailable", "Movement rate cannot be confirmed from recent readings"
+        return "?", "Trend unavailable", "Rate of change unavailable (waiting for consecutive readings)"
 
     per_hr = abs(roc_mmol_min) * 60.0
+    per_min = abs(roc_mmol_min)
     if roc_mmol_min >= ROC_RAPID_THRESHOLD:
-        return "⇈", "Rising quickly", f"Rising quickly (about +{per_hr:.1f} mmol/L per hour)"
+        return "⇈", "Rising quickly", f"Rising quickly (+{per_min:.2f} mmol/L per min · about +{per_hr:.1f} mmol/L per hour)"
     if roc_mmol_min >= ROC_MODERATE_THRESHOLD:
-        return "↑", "Rising", f"Rising steadily (about +{per_hr:.1f} mmol/L per hour)"
+        return "↑", "Rising", f"Rising at a noticeable pace (+{per_min:.2f} mmol/L per min · about +{per_hr:.1f} mmol/L per hour)"
     if roc_mmol_min >= ROC_SLOW_THRESHOLD:
-        return "↗", "Rising slowly", f"Rising slowly (about +{per_hr:.1f} mmol/L per hour)"
+        return "↗", "Rising slowly", f"Rising gradually (+{per_min:.2f} mmol/L per min · about +{per_hr:.1f} mmol/L per hour)"
     if roc_mmol_min <= -ROC_RAPID_THRESHOLD:
-        return "⇊", "Falling quickly", f"Falling quickly (about -{per_hr:.1f} mmol/L per hour)"
+        return "⇊", "Falling quickly", f"Falling quickly (-{per_min:.2f} mmol/L per min · about -{per_hr:.1f} mmol/L per hour)"
     if roc_mmol_min <= -ROC_MODERATE_THRESHOLD:
-        return "↓", "Falling", f"Falling steadily (about -{per_hr:.1f} mmol/L per hour)"
+        return "↓", "Falling", f"Falling at a noticeable pace (-{per_min:.2f} mmol/L per min · about -{per_hr:.1f} mmol/L per hour)"
     if roc_mmol_min <= -ROC_SLOW_THRESHOLD:
-        return "↘", "Falling slowly", f"Falling slowly (about -{per_hr:.1f} mmol/L per hour)"
-    return "→", "Stable", "Relatively steady (minimal recent change)"
+        return "↘", "Falling slowly", f"Falling gradually (-{per_min:.2f} mmol/L per min · about -{per_hr:.1f} mmol/L per hour)"
+    return "→", "Stable", f"Stable (minimal recent change · {roc_mmol_min:+.2f} mmol/L per min · {roc_mmol_min * 60.0:+.1f} mmol/L per hour)"
 
 
 def _to_aest_datetime(ts_val: Any) -> Optional[datetime]:
@@ -355,419 +405,363 @@ def evaluate_human_glucose_status(
     latest_timestamp: Any,
     kalman_mmol: Optional[float] = None,
     roc_mmol_min: Optional[float] = None,
-    data_origin: Optional[str] = "PHYSICAL",
+    data_origin: str = "PHYSICAL",
     target_low_mmol: float = 3.9,
     target_high_mmol: float = 10.0,
     urgent_low_mmol: float = 3.0,
     marked_high_mmol: float = 13.9,
-    gnn_pred: Optional[dict] = None,
-    corr: Optional[dict] = None,
-    recent_points_30m: int = 10,
+    gnn_pred: Optional[Dict[str, Any]] = None,
+    corr: Optional[Dict[str, Any]] = None,
+    recent_points_30m: int = 6,
     now_utc: Optional[datetime] = None,
 ) -> GlucoseInterpretation:
     """
-    Deterministic, zero-LLM rule engine producing plain-English meaning and action status.
-    Never recommends insulin dosing, medication adjustments, or specific carbohydrate doses.
+    Deterministic, traceable Level-1 and Level-2 glucose evaluator.
+    Distinguishes actual sensor measurements from model predictions and separates:
+      - Informational observations
+      - Monitoring reminders
+      - Safety alerts (threshold-based CGM indicators)
+    Never generates insulin or carbohydrate dosing instructions.
     """
-    now_ref_aest = (now_utc or datetime.now(timezone.utc)).astimezone(AEST_TZ)
-    origin_upper = str(data_origin or "UNKNOWN").upper()
-    is_simulated = origin_upper in {"SIMULATED", "SYNTHETIC", "DIGITAL_TWIN", "DEMO"}
+    gnn_pred = gnn_pred or {}
+    corr = corr or {}
+    now_ref = (
+        now_utc.astimezone(timezone.utc)
+        if (now_utc is not None and getattr(now_utc, "tzinfo", None) is not None)
+        else (now_utc.replace(tzinfo=timezone.utc) if now_utc is not None else datetime.now(timezone.utc))
+    )
 
-    # Extract latest timestamp & freshness
-    # Note: if latest_timestamp came from a column named `local_aest` that is tz-naive AEST, handle gracefully
-    latest_aest = _to_aest_datetime(latest_timestamp)
+    origin_u = str(data_origin or "PHYSICAL").upper()
+    is_sim = any(tok in origin_u for tok in ("SIM", "SYNTH", "MOCK"))
+
+    dt_aest = _to_aest_datetime(latest_timestamp)
     freshness_min: Optional[float] = None
-    if latest_aest is not None:
-        freshness_min = max(0.0, (now_ref_aest - latest_aest).total_seconds() / 60.0)
-        latest_time_str = latest_aest.strftime("%-I:%M %p AEST")
-        if freshness_min < 1.5:
-            freshness_label = "just updated, under 2 minutes ago"
+    if dt_aest is not None:
+        latest_time_str = dt_aest.strftime("%-I:%M %p AEST")
+        freshness_min = max(0.0, (now_ref.astimezone(AEST_TZ) - dt_aest).total_seconds() / 60.0)
+        if freshness_min < 2.0:
+            freshness_label = "just updated, <2 min ago"
         elif freshness_min < 60.0:
-            freshness_label = f"{int(round(freshness_min))} minutes ago"
+            freshness_label = f"{int(round(freshness_min))} min ago"
         else:
-            hrs = freshness_min / 60.0
-            freshness_label = f"{hrs:.1f} hours ago"
+            freshness_label = f"{freshness_min / 60.0:.1f} hours ago"
     else:
-        latest_time_str = "Unavailable"
-        freshness_label = "Timestamp unavailable"
+        latest_time_str = "Timestamp unavailable"
+        freshness_label = "Age unknown"
 
-    # Check missing glucose
-    if latest_glucose_mmol is None or not np.isfinite(float(latest_glucose_mmol)):
+    warnings: List[str] = []
+    valid_g = (
+        latest_glucose_mmol is not None
+        and np.isfinite(float(latest_glucose_mmol))
+        and 1.1 <= float(latest_glucose_mmol) <= 33.3
+    )
+
+    pred_cls = str(gnn_pred.get("predicted_class") or corr.get("classification") or "").upper()
+    sensor_artifact_flagged = ("COMPRESSION" in pred_cls) or ("DROPOUT" in pred_cls) or ("FAULT" in pred_cls)
+    sparse_stream = (recent_points_30m is not None and int(recent_points_30m) < 2)
+
+    # 1. MISSING OR INVALID SENSOR DATA
+    if not valid_g or dt_aest is None or (freshness_min is not None and freshness_min >= STALE_MINUTES_UNAVAILABLE):
+        reason_unavail = (
+            f"The latest sensor reading is {int(round(freshness_min))} minutes old (older than 30 minutes)."
+            if (valid_g and freshness_min is not None and freshness_min >= STALE_MINUTES_UNAVAILABLE)
+            else "No valid current glucose reading is available from your sensor stream."
+        )
+        warnings.append(reason_unavail + " Forward predictions are paused until fresh readings resume.")
         return GlucoseInterpretation(
             has_valid_glucose=False,
-            glucose_mmol=None,
+            glucose_mmol=float(latest_glucose_mmol) if (valid_g and freshness_min is not None) else None,
             kalman_mmol=None,
             roc_mmol_min=None,
             direction_arrow="—",
-            direction_label="No current reading",
-            rate_plain_english="No recent sensor measurement is available",
+            direction_label="Sensor data unavailable",
+            rate_plain_english="Current movement cannot be determined without fresh readings",
             range_status_code="UNKNOWN",
-            range_sentence="Your current target-range status cannot be confirmed without an active sensor reading.",
+            range_sentence="Sensor data unavailable — current target-range status cannot be confirmed.",
             freshness_minutes=freshness_min,
             latest_time_str=latest_time_str,
             freshness_label=freshness_label,
             is_stale=True,
-            is_simulated=is_simulated,
-            data_source_badge="DATA UNAVAILABLE",
+            is_simulated=is_sim,
+            data_source_badge="SENSOR DATA UNAVAILABLE",
             data_source_tone="unavailable",
-            what_this_means_title="UNCERTAIN — NO ACTIVE READING",
+            what_this_means_title="Sensor data unavailable",
             what_this_means_body=(
-                "The console does not have a valid recent glucose reading to interpret. "
-                "Check that your sensor and phone link are active, or refer directly to your primary glucose reader or meter."
+                f"{reason_unavail} Physion will not display predicted glucose movement as current when live sensor observations are missing."
             ),
             action_state_code="DATA_UNAVAILABLE",
-            action_state_heading="DATA UNAVAILABLE",
-            action_state_icon="🔌",
-            action_explanation=(
-                "Sensor readings are currently missing from the dashboard feed, so the console cannot evaluate your glucose status. "
-                "Check your primary FreeStyle Libre app or blood glucose meter directly."
-            ),
-            next_check_guidance="When to check again: Check your primary glucose reader now, and revisit the console once live syncing resumes.",
-        )
-
-    g_val = float(latest_glucose_mmol)
-    is_stale = freshness_min is None or freshness_min >= STALE_MINUTES_WARNING
-    is_severely_stale = freshness_min is None or freshness_min >= STALE_MINUTES_UNAVAILABLE
-
-    # Source badge
-    if is_simulated:
-        source_badge = "SIMULATED DATA — RESEARCH MODE"
-        source_tone = "simulated"
-    elif is_severely_stale:
-        source_badge = "STALE SENSOR DATA"
-        source_tone = "unavailable"
-    elif is_stale:
-        source_badge = "DELAYED SENSOR DATA"
-        source_tone = "warning"
-    else:
-        source_badge = "REAL SENSOR DATA"
-        source_tone = "real"
-
-    # Extract STGNN forecasts safely
-    gnn_pred = gnn_pred or {}
-    corr = corr or {}
-    f_map = _resolve_forecasts_map(gnn_pred)
-    p10_30, p50_30, p90_30 = f_map.get(30, (None, None, None))
-    p10_60, p50_60, p90_60 = f_map.get(60, (None, None, None))
-
-    spread_30 = (p90_30 - p10_30) if (p90_30 is not None and p10_30 is not None) else 0.0
-    spread_60 = (p90_60 - p10_60) if (p90_60 is not None and p10_60 is not None) else 0.0
-    sparse_recent = recent_points_30m < 3
-    forecast_is_uncertain = bool(
-        sparse_recent or spread_30 > 4.5 or spread_60 > 6.0 or (p50_30 is None)
-    )
-
-    arrow, dir_label, rate_english = _classify_movement(roc_mmol_min)
-
-    # Range classification
-    if g_val < urgent_low_mmol:
-        range_code = "URGENT_LOW"
-        range_sentence = (
-            f"Your glucose ({g_val:.1f} mmol/L) is significantly below your configured target range "
-            f"({target_low_mmol:.1f}–{target_high_mmol:.1f} mmol/L)."
-        )
-    elif g_val < target_low_mmol:
-        range_code = "BELOW_RANGE"
-        range_sentence = (
-            f"Your glucose ({g_val:.1f} mmol/L) is currently below your configured target range "
-            f"({target_low_mmol:.1f}–{target_high_mmol:.1f} mmol/L)."
-        )
-    elif g_val > marked_high_mmol:
-        range_code = "HIGH"
-        range_sentence = (
-            f"Your glucose ({g_val:.1f} mmol/L) is well above your configured target range "
-            f"({target_low_mmol:.1f}–{target_high_mmol:.1f} mmol/L)."
-        )
-    elif g_val > target_high_mmol:
-        range_code = "ABOVE_RANGE"
-        range_sentence = (
-            f"Your glucose ({g_val:.1f} mmol/L) is currently above your configured target range "
-            f"({target_low_mmol:.1f}–{target_high_mmol:.1f} mmol/L)."
-        )
-    else:
-        range_code = "IN_RANGE"
-        range_sentence = (
-            f"Your glucose is currently within your configured target range "
-            f"({target_low_mmol:.1f}–{target_high_mmol:.1f} mmol/L)."
-        )
-
-    warnings: List[str] = []
-    if is_simulated:
-        warnings.append(
-            "Simulated research data is active. These figures do not come from a live physical sensor on your body."
-        )
-    if is_stale and freshness_min is not None:
-        warnings.append(
-            f"The latest sensor reading is {int(round(freshness_min))} minutes old and may not reflect your glucose right now."
-        )
-
-    # Severely stale or simulated overrides action state to DATA_UNAVAILABLE so stale/simulated data never gives false reassurance
-    if is_severely_stale or is_simulated:
-        if is_simulated:
-            what_title = "SIMULATED RESEARCH MODE"
-            what_body = (
-                "The console is currently displaying simulated digital-twin data rather than live measurements from a physical sensor. "
-                "Use your physical CGM app or blood glucose meter for real-world glucose monitoring."
-            )
-            act_expl = (
-                "Because the displayed stream is simulated for research testing, the dashboard cannot assess your real-time personal glucose status."
-            )
-            next_chk = "When to check again: Switch back to physical LibreLinkUp sensor data to resume live personal monitoring."
-        else:
-            what_title = "UNCERTAIN — SENSOR DATA IS OUT OF DATE"
-            what_body = (
-                f"The most recent reading ({g_val:.1f} mmol/L) arrived {freshness_label}. "
-                "Because glucose can change meaningfully over 30 minutes, the system cannot confidently interpret your current trend."
-            )
-            act_expl = (
-                f"No new sensor readings have arrived in the last {int(round(freshness_min or 30))} minutes. "
-                "Check your primary FreeStyle Libre app or blood glucose meter directly rather than relying on an older reading."
-            )
-            next_chk = "When to check again: Check your primary sensor app now, and return once the live connection updates."
-
-        return GlucoseInterpretation(
-            has_valid_glucose=True,
-            glucose_mmol=g_val,
-            kalman_mmol=kalman_mmol,
-            roc_mmol_min=roc_mmol_min,
-            direction_arrow=arrow,
-            direction_label=dir_label,
-            rate_plain_english=rate_english,
-            range_status_code=range_code,
-            range_sentence=range_sentence,
-            freshness_minutes=freshness_min,
-            latest_time_str=latest_time_str,
-            freshness_label=freshness_label,
-            is_stale=is_stale,
-            is_simulated=is_simulated,
-            data_source_badge=source_badge,
-            data_source_tone=source_tone,
-            what_this_means_title=what_title,
-            what_this_means_body=what_body,
-            action_state_code="DATA_UNAVAILABLE",
-            action_state_heading="DATA UNAVAILABLE",
-            action_state_icon="🔌",
-            action_explanation=act_expl,
-            next_check_guidance=next_chk,
-            forecast_30m_p50=p50_30,
-            forecast_30m_p10=p10_30,
-            forecast_30m_p90=p90_30,
-            forecast_60m_p50=p50_60,
-            forecast_60m_p10=p10_60,
-            forecast_60m_p90=p90_60,
+            action_state_heading="Sensor information is unreliable",
+            action_state_icon="⛔",
+            action_explanation=reason_unavail,
+            next_check_guidance="Check your FreeStyle Libre app or blood-glucose meter directly, and follow your standard diabetes care plan if you feel unwell.",
             forecast_is_uncertain=True,
             warnings=warnings,
+            sensor_connection_state="Sensor communication delayed / offline" if freshness_min else "Missing sensor readings",
+            sensor_quality_label="Unavailable — predictions paused",
+            is_unreliable_sensor=True,
+            action_category_badge="Monitoring reminder",
+            action_why_status="Triggered because no valid CGM measurement was received within the last 30 minutes.",
+            prediction_summary_plain="Predicted glucose movement unavailable: waiting for fresh sensor readings.",
+            prediction_confidence_plain="Unavailable while sensor data is offline or older than 30 minutes.",
         )
 
-    # Determine plain-English meaning + Action Status for live physical data
-    roc = float(roc_mmol_min) if (roc_mmol_min is not None and np.isfinite(roc_mmol_min)) else None
-    pred_class = str(
-        gnn_pred.get("predicted_class")
-        or gnn_pred.get("predicted_state")
-        or corr.get("classification")
-        or ""
-    ).upper()
-    compression_flag = pred_class == "SENSOR_COMPRESSION_ARTIFACT"
+    g = float(latest_glucose_mmol)
+    is_stale = bool(freshness_min is not None and freshness_min >= STALE_MINUTES_WARNING)
+    is_unreliable = bool(is_stale or sensor_artifact_flagged or sparse_stream)
 
-    # Case 1: Below target range or Urgent Low -> ATTENTION REQUIRED
-    if range_code in {"URGENT_LOW", "BELOW_RANGE"}:
-        if compression_flag:
-            what_title = "BELOW TARGET RANGE (POSSIBLE SENSOR PRESSURE)"
-            what_body = (
-                f"Your sensor reading ({g_val:.1f} mmol/L) is below your configured target range ({target_low_mmol:.1f}–{target_high_mmol:.1f} mmol/L). "
-                "While sudden drops can occasionally occur when pressure is placed on a sensor (such as lying on your arm), "
-                "low readings should always be verified directly rather than assumed to be a sensor artifact."
-            )
-        else:
-            what_title = "BELOW CONFIGURED TARGET RANGE"
-            what_body = (
-                f"Your latest sensor reading ({g_val:.1f} mmol/L) is below your configured target floor of {target_low_mmol:.1f} mmol/L "
-                f"and is currently {dir_label.lower()}."
-            )
-        act_code = "ATTENTION_REQUIRED"
-        act_heading = "ATTENTION REQUIRED"
-        act_icon = "⚠️"
-        act_expl = (
-            f"This status was triggered because your sensor reading ({g_val:.1f} mmol/L) is below {target_low_mmol:.1f} mmol/L. "
-            "Check how you feel, verify with a fingerstick blood glucose meter if appropriate, and follow your established diabetes safety or low-glucose management plan. "
-            "Seek clinical or emergency support if needed."
+    # Extract STGNN forecasts only when sensor stream is reasonably current (<15m)
+    fmap = _resolve_forecasts_map(gnn_pred)
+    f30_p10, f30_p50, f30_p90 = _extract_quantile_triplet(fmap.get("30m"))
+    f60_p10, f60_p50, f60_p90 = _extract_quantile_triplet(fmap.get("60m"))
+
+    # Sanity-check unexpected STGNN jumps (>9 mmol/L in 30m or non-finite)
+    unexpected_forecast = False
+    if f30_p50 is not None and (not (1.5 <= f30_p50 <= 28.0) or abs(f30_p50 - g) > 8.5):
+        unexpected_forecast = True
+
+    spread_30 = round(round(f30_p90, 1) - round(f30_p10, 1), 1) if (f30_p10 is not None and f30_p90 is not None) else None
+    uncertain_forecast = bool(
+        is_unreliable
+        or unexpected_forecast
+        or (spread_30 is not None and spread_30 >= 2.6)
+    )
+
+    if is_stale:
+        f30_p10 = f30_p50 = f30_p90 = f60_p10 = f60_p50 = f60_p90 = None
+        warnings.append(
+            f"Latest reading is {int(round(freshness_min or 16))} minutes old. Short-term predictions are hidden until live readings update."
         )
-        next_chk = "When to check again: Monitor closely every 10–15 minutes in accordance with your personal diabetes safety plan."
-
-    # Case 2: Markedly high (>13.9 mmol/L) or above range & still climbing quickly -> ATTENTION REQUIRED
-    elif range_code == "HIGH" or (range_code == "ABOVE_RANGE" and roc is not None and roc >= ROC_MODERATE_THRESHOLD):
-        what_title = "ABOVE CONFIGURED TARGET RANGE"
-        what_body = (
-            f"Your glucose ({g_val:.1f} mmol/L) is above your configured target ceiling ({target_high_mmol:.1f} mmol/L) "
-            f"and is {dir_label.lower()}."
+    if sensor_artifact_flagged:
+        warnings.append(
+            "Sudden drop pattern resembles possible physical pressure on the sensor site (compression artifact). Confirm unexpected low readings directly."
         )
-        act_code = "ATTENTION_REQUIRED"
-        act_heading = "ATTENTION REQUIRED"
-        act_icon = "⚠️"
-        act_expl = (
-            f"This status was triggered because your glucose ({g_val:.1f} mmol/L) is elevated above your {target_high_mmol:.1f} mmol/L target ceiling"
-            + (" and continuing to rise." if (roc is not None and roc >= ROC_MODERATE_THRESHOLD) else ".")
-            + " Review your symptoms, verify with a blood glucose meter if readings seem unexpected, and refer to your established diabetes management plan or healthcare team."
-        )
-        next_chk = "When to check again: Review your readings again in 15–30 minutes, or sooner as guided by your personal management plan."
+    if sparse_stream and not is_stale:
+        warnings.append("Fewer than 2 readings arrived in the last 30 minutes; trend speed and predictions carry wider uncertainty.")
 
-    # Case 3: Inside range, but falling fast OR approaching the low floor OR model lower band dips < 3.9 -> KEEP AN EYE ON THIS
-    elif (
-        (roc is not None and roc <= -ROC_MODERATE_THRESHOLD)
-        or (g_val <= target_low_mmol + 0.6 and roc is not None and roc <= -ROC_SLOW_THRESHOLD)
-        or (p10_30 is not None and p10_30 < target_low_mmol and not forecast_is_uncertain)
-        or pred_class == "IMPENDING_HYPO_30M"
-    ):
-        what_title = "FALLING — APPROACHING LOWER TARGET BOUNDARY"
-        what_body = (
-            f"Although your current reading ({g_val:.1f} mmol/L) is inside your {target_low_mmol:.1f}–{target_high_mmol:.1f} mmol/L target range, "
-            "your glucose is decreasing. Being inside range right now does not guarantee it will stay there over the next 30 minutes."
-        )
-        act_code = "KEEP_AN_EYE"
-        act_heading = "KEEP AN EYE ON THIS"
-        act_icon = "👀"
-        reason_bits = []
-        if roc is not None and roc <= -ROC_SLOW_THRESHOLD:
-            reason_bits.append(f"your glucose is {dir_label.lower()}")
-        if p10_30 is not None and p10_30 < target_low_mmol:
-            reason_bits.append(f"the short-term lower estimate reaches {p10_30:.1f} mmol/L within 30 minutes")
-        why_str = " and ".join(reason_bits) if reason_bits else "downward movement was detected near the lower part of your target range"
-        act_expl = (
-            f"Worth watching because {why_str}. Continue monitoring closely and keep your established diabetes management plan in mind if the downward trend continues."
-        )
-        next_chk = "When to check again: Check the next few readings over the next 15 minutes to see whether the drop levels off."
+    arrow, dir_label, rate_plain = _classify_movement(roc_mmol_min if not is_stale else None)
 
-    # Case 4: Moderately above target range (10.1–13.9) and stable or drifting down -> KEEP AN EYE ON THIS
-    elif range_code == "ABOVE_RANGE":
-        if roc is not None and roc <= -ROC_SLOW_THRESHOLD:
-            what_title = "ABOVE TARGET RANGE, GRADUALLY EASING DOWN"
-            what_body = (
-                f"Your glucose ({g_val:.1f} mmol/L) is currently above your {target_high_mmol:.1f} mmol/L target ceiling, "
-                "but recent readings show it gradually trending downward."
-            )
-        else:
-            what_title = "ABOVE CONFIGURED TARGET RANGE"
-            what_body = (
-                f"Your glucose ({g_val:.1f} mmol/L) is moderately above your {target_low_mmol:.1f}–{target_high_mmol:.1f} mmol/L target range "
-                f"and is currently {dir_label.lower()}."
-            )
-        act_code = "KEEP_AN_EYE"
-        act_heading = "KEEP AN EYE ON THIS"
-        act_icon = "👀"
-        act_expl = (
-            f"Your reading ({g_val:.1f} mmol/L) sits above {target_high_mmol:.1f} mmol/L. "
-            "Watching the next few readings helps confirm whether your glucose is settling back toward your target range. "
-            "Follow your established diabetes management plan if elevated readings persist."
-        )
-        next_chk = "When to check again: Review the console again in about 30 minutes to see whether levels are returning toward target range."
-
-    # Case 5: In range, but rising noticeably OR 15-29m delayed OR uncertain/sparse readings OR forecast crossing > 10.0
-    elif (
-        is_stale
-        or roc is None
-        or sparse_recent
-        or (roc >= ROC_SLOW_THRESHOLD)
-        or (roc <= -ROC_SLOW_THRESHOLD)
-        or (p50_30 is not None and p50_30 > target_high_mmol and not forecast_is_uncertain)
-    ):
-        if is_stale or roc is None or sparse_recent:
-            what_title = "UNCERTAIN TREND — LIMITED RECENT READINGS"
-            what_body = (
-                f"Your latest recorded glucose ({g_val:.1f} mmol/L) was within your target range, "
-                "but recent readings are delayed or incomplete, so the system cannot confidently confirm your current direction."
-            )
-            act_expl = (
-                "Because recent 1-minute readings are sparse or slightly delayed, check that your phone and sensor are syncing normally before relying on trend arrows."
-            )
-            next_chk = "When to check again: Check back in 10–15 minutes to confirm fresh sensor readings are arriving."
-        elif roc >= ROC_SLOW_THRESHOLD:
-            what_title = "RISING WITHIN TARGET RANGE"
-            what_body = (
-                f"Your glucose ({g_val:.1f} mmol/L) is currently inside your {target_low_mmol:.1f}–{target_high_mmol:.1f} mmol/L target range, "
-                f"and is {dir_label.lower()}. Keep an eye on upcoming readings to see whether the rise levels off inside range or continues above {target_high_mmol:.1f} mmol/L."
-            )
-            proj_note = (
-                f" The model's 30-minute estimate is around {p50_30:.1f} mmol/L."
-                if (p50_30 is not None and not forecast_is_uncertain)
-                else ""
-            )
-            _rate_clean = rate_english[0].lower() + rate_english[1:]
-            act_expl = (
-                f"Your glucose is {_rate_clean}.{proj_note} "
-                "Monitoring over the next 20–30 minutes helps you see whether this rise settles naturally."
-            )
-            next_chk = "When to check again: Take another look in about 20–30 minutes (or sooner if you feel any change)."
-        else:
-            what_title = "GENTLY DRIFTING DOWNWARD WITHIN TARGET RANGE"
-            what_body = (
-                f"Your glucose ({g_val:.1f} mmol/L) is inside your {target_low_mmol:.1f}–{target_high_mmol:.1f} mmol/L target range "
-                "and is decreasing slowly. Continue routine monitoring and follow your established diabetes management plan if needed."
-            )
-            act_expl = (
-                f"Your glucose is {rate_english[0].lower() + rate_english[1:]} while still comfortably inside range. "
-                "Checking back ensures it levels off well above your lower boundary."
-            )
-            next_chk = "When to check again: Check back in about 20–30 minutes to confirm the downward drift stabilizes."
-
-        act_code = "KEEP_AN_EYE"
-        act_heading = "KEEP AN EYE ON THIS"
-        act_icon = "👀"
-
-    # Case 6: In range, fresh physical data, steady velocity, and forecast stays inside range -> NO ACTION CURRENTLY INDICATED
+    # Sensor connection & quality badges
+    if is_sim:
+        badge_txt, badge_tone = "SIMULATED DATA — RESEARCH MODE", "simulated"
+        conn_state, qual_lbl = "Simulated stream", "Synthetic test data (not a real sensor)"
+    elif is_stale:
+        badge_txt, badge_tone = "DELAYED SENSOR DATA", "warning"
+        conn_state, qual_lbl = f"Delayed ({int(round(freshness_min or 15))}m old)", "Delayed — verify directly before acting"
+    elif sensor_artifact_flagged or sparse_stream:
+        badge_txt, badge_tone = "CHECK SENSOR QUALITY", "warning"
+        conn_state, qual_lbl = "Connected (gaps or pressure flag)", "Potentially unreliable reading — verify if unexpected"
     else:
-        what_title = "STEADY WITHIN CONFIGURED TARGET RANGE"
-        if forecast_is_uncertain:
-            what_body = (
-                f"Your glucose ({g_val:.1f} mmol/L) is currently within your configured target range ({target_low_mmol:.1f}–{target_high_mmol:.1f} mmol/L) "
-                "and is showing relatively little movement right now. Short-term model projections have wider uncertainty than usual, so rely primarily on your actual sensor readings."
-            )
-        else:
-            what_body = (
-                f"Your glucose ({g_val:.1f} mmol/L) is currently within your configured target range ({target_low_mmol:.1f}–{target_high_mmol:.1f} mmol/L) "
-                "and is showing relatively little movement. Note that being in range right now is an observational snapshot, not standalone medical clearance."
-            )
-        act_code = "NO_ACTION"
-        act_heading = "NO ACTION CURRENTLY INDICATED"
-        act_icon = "✅"
-        act_expl = (
-            "The available sensor readings show your glucose steady inside your configured target range and do not currently indicate "
-            "a need for additional attention from the dashboard. Continue your usual routine and personal diabetes management plan."
+        badge_txt, badge_tone = "ACTUAL SENSOR DATA · LIVE", "real"
+        conn_state, qual_lbl = "Live sensor data", "Reliable measurement"
+
+    # Range classification (text + icon + code — never colour alone)
+    if g < urgent_low_mmol:
+        r_code = "URGENT_LOW"
+        r_sent = f"Below target range — urgent low region (below {urgent_low_mmol:.1f} mmol/L; target is {target_low_mmol:.1f}–{target_high_mmol:.1f} mmol/L)."
+    elif g < target_low_mmol:
+        r_code = "BELOW_RANGE"
+        r_sent = f"Below target range (below {target_low_mmol:.1f} mmol/L; target is {target_low_mmol:.1f}–{target_high_mmol:.1f} mmol/L)."
+    elif g > marked_high_mmol:
+        r_code = "HIGH"
+        r_sent = f"Above target range — markedly elevated (above {marked_high_mmol:.1f} mmol/L; target is {target_low_mmol:.1f}–{target_high_mmol:.1f} mmol/L)."
+    elif g > target_high_mmol:
+        r_code = "ABOVE_RANGE"
+        r_sent = f"Above target range (above {target_high_mmol:.1f} mmol/L; target is {target_low_mmol:.1f}–{target_high_mmol:.1f} mmol/L)."
+    else:
+        r_code = "IN_RANGE"
+        r_sent = f"Within target range ({target_low_mmol:.1f}–{target_high_mmol:.1f} mmol/L)."
+
+    roc_v = float(roc_mmol_min) if (roc_mmol_min is not None and np.isfinite(roc_mmol_min) and not is_stale) else None
+    rapid_move = bool(roc_v is not None and abs(roc_v) >= ROC_MODERATE_THRESHOLD)
+
+    # Prediction plain-language summary (clearly labelled Predicted + horizon + uncertainty)
+    if is_stale or f30_p50 is None:
+        pred_plain = "Predicted glucose movement is paused until current sensor readings are available."
+        conf_plain = "Prediction unavailable (requires fresh consecutive sensor readings)."
+    elif unexpected_forecast:
+        pred_plain = (
+            f"Predicted (+30 min): ~{f30_p50:.1f} mmol/L (flagged as an unusual model jump from current {g:.1f} mmol/L — treat with caution)."
         )
-        next_chk = "When to check again: Continue your normal monitoring routine (for example, within 1–2 hours, before meals or driving, or any time you feel symptoms)."
+        conf_plain = "Low confidence — predicted change is unusually steep; rely on actual sensor readings."
+    else:
+        band30 = f" (model uncertainty band {f30_p10:.1f}–{f30_p90:.1f} mmol/L)" if (f30_p10 is not None and f30_p90 is not None) else ""
+        bit60 = f" · Predicted (+60 min): ~{f60_p50:.1f} mmol/L" if f60_p50 is not None else ""
+        pred_plain = f"Predicted (+30 min): ~{f30_p50:.1f} mmol/L{band30}{bit60}."
+        if spread_30 is None:
+            conf_plain = "Unquantified model uncertainty (point estimate only — not a clinically validated probability)."
+        elif spread_30 < 1.4 and not is_unreliable:
+            conf_plain = f"Higher model consistency (30-min 10th–90th range spans {spread_30:.1f} mmol/L; exploratory estimate, not clinical certainty)."
+        elif spread_30 < 2.6 and not is_unreliable:
+            conf_plain = f"Moderate model uncertainty (30-min 10th–90th range spans {spread_30:.1f} mmol/L; actual path can differ)."
+        else:
+            conf_plain = f"Wide model uncertainty (30-min range spans {spread_30:.1f} mmol/L) — rely primarily on your actual sensor trend."
+
+    # Traceable 6-State Observational Action Panel Rules
+    if g < target_low_mmol:
+        mean_title = "Below your target range"
+        mean_body = (
+            f"Your actual sensor reading is {g:.1f} mmol/L ({dir_label.lower()}), which is below your {target_low_mmol:.1f} mmol/L lower target boundary."
+        )
+        act_code = "ATTENTION_REQUIRED"
+        act_head = "Additional attention may be needed"
+        act_icon = "🚨"
+        act_cat = "Safety alert (threshold indicator)"
+        act_why = f"Actual sensor reading ({g:.1f} mmol/L) is below your configured {target_low_mmol:.1f} mmol/L lower target threshold."
+        act_exp = (
+            "Do not wait on model predictions when glucose is low or if you feel symptoms of hypoglycaemia. "
+            "Check how you feel, confirm with a blood-glucose meter if readings do not match symptoms, and follow your established hypoglycaemia management plan."
+        )
+        next_chk = "Recheck your glucose in 15 minutes in line with standard low-glucose safety guidance."
+    elif is_unreliable:
+        mean_title = "Sensor reading needs verification"
+        mean_body = (
+            f"The latest reading is {g:.1f} mmol/L ({freshness_label}), but signal freshness or sensor-pressure checks indicate reduced reliability."
+        )
+        act_code = "DATA_UNAVAILABLE"
+        act_head = "Sensor information is unreliable"
+        act_icon = "⚠️"
+        act_cat = "Monitoring reminder"
+        act_why = (
+            f"Latest reading age is {int(round(freshness_min or 0))} min."
+            if is_stale
+            else "Recent readings contain gaps or a sudden drop pattern consistent with possible sensor site pressure."
+        )
+        act_exp = "Avoid relying on automated trend estimates until steady sensor updates return."
+        next_chk = "Check your primary sensor app or a fingerstick meter if you feel unwell or notice unexpected values."
+    elif roc_v is None:
+        mean_title = f"{r_sent.split('(')[0].strip()}, trend speed unavailable"
+        mean_body = f"Your actual glucose is {g:.1f} mmol/L, though there are not enough consecutive readings right now to confirm how fast it is moving."
+        act_code = "MORE_INFO"
+        act_head = "More information is required"
+        act_icon = "ℹ️"
+        act_cat = "Informational observation"
+        act_why = "Rate of change cannot be confirmed from recent consecutive sensor points."
+        act_exp = "Wait for a few additional sensor updates (or check directly if experiencing symptoms) so trend direction becomes clear."
+        next_chk = "Check again in 10–15 minutes once consecutive readings arrive."
+    elif g <= (target_low_mmol + 0.7) and roc_v <= -ROC_SLOW_THRESHOLD:
+        mean_title = "Approaching your lower target boundary"
+        mean_body = f"Your actual glucose is {g:.1f} mmol/L and {dir_label.lower()}, moving closer to your {target_low_mmol:.1f} mmol/L lower boundary."
+        act_code = "ATTENTION_REQUIRED"
+        act_head = "Additional attention may be needed"
+        act_icon = "⚠️"
+        act_cat = "Monitoring reminder"
+        act_why = f"Glucose ({g:.1f} mmol/L) is within 0.7 mmol/L of your lower boundary and trending downward ({roc_v*60:+.1f} mmol/L/hr)."
+        act_exp = "Pay attention to any early low-glucose symptoms and follow your personal diabetes management plan rather than waiting if you feel low."
+        next_chk = "Check your glucose again within 10–15 minutes."
+    elif rapid_move:
+        mean_title = f"{dir_label} {'within' if r_code == 'IN_RANGE' else ('above' if 'ABOVE' in r_code or r_code == 'HIGH' else 'near')} target range"
+        mean_body = (
+            f"Your actual glucose is {g:.1f} mmol/L ({r_sent.lower().rstrip('.')}) and is {dir_label.lower()} at about {roc_v*60:+.1f} mmol/L per hour."
+        )
+        act_code = "CHANGING_QUICKLY"
+        act_head = "Glucose is changing quickly"
+        act_icon = "⚡"
+        act_cat = "Monitoring reminder"
+        act_why = f"Rate of change ({roc_v*60:+.1f} mmol/L/hr) exceeds the ±3.6 mmol/L/hr noticeable-movement threshold."
+        act_exp = "Faster changes can move glucose toward your target boundaries sooner than usual, and interstitial sensor readings can lag blood glucose by 5–10 minutes during brisk shifts."
+        next_chk = "Take another look in 15–20 minutes (or sooner if you feel any change)."
+    elif r_code in ("ABOVE_RANGE", "HIGH"):
+        mean_title = "Above your target range"
+        mean_body = f"Your actual sensor reading is {g:.1f} mmol/L ({dir_label.lower()}), which is above your {target_high_mmol:.1f} mmol/L upper target."
+        act_code = "ATTENTION_REQUIRED" if r_code == "HIGH" else "KEEP_AN_EYE"
+        act_head = "Additional attention may be needed" if r_code == "HIGH" else "Keep an eye on this"
+        act_icon = "⚠️" if r_code == "HIGH" else "👀"
+        act_cat = "Safety alert (threshold indicator)" if r_code == "HIGH" else "Monitoring reminder"
+        act_why = f"Actual sensor reading ({g:.1f} mmol/L) is above your {target_high_mmol:.1f} mmol/L upper target boundary."
+        act_exp = "Monitor whether levels begin settling back toward target range, and refer to your personal care plan if elevated readings persist or you feel unwell."
+        next_chk = "Recheck your trend over the next 20–30 minutes."
+    elif (not unexpected_forecast and f30_p50 is not None and (f30_p50 < target_low_mmol or f30_p50 > target_high_mmol)) or abs(roc_v) >= ROC_SLOW_THRESHOLD:
+        mean_title = f"{dir_label} within target range"
+        mean_body = f"Your actual glucose ({g:.1f} mmol/L) is within your {target_low_mmol:.1f}–{target_high_mmol:.1f} mmol/L target range and is {dir_label.lower()}."
+        act_code = "KEEP_AN_EYE"
+        act_head = "Keep an eye on this"
+        act_icon = "👀"
+        act_cat = "Monitoring reminder"
+        _f30_note = (
+            f" and the exploratory 30-minute forecast is ~{f30_p50:.1f} mmol/L"
+            if f30_p50 is not None
+            else ""
+        )
+        act_why = (
+            f"Glucose is moving gradually ({roc_v*60:+.1f} mmol/L/hr){_f30_note}."
+        )
+        act_exp = "No immediate alarm threshold is crossed, though gentle drift is worth watching to see whether it levels off inside range."
+        next_chk = "Check again in about 20–30 minutes."
+    else:
+        mean_title = "Stable within target range"
+        mean_body = f"Your actual glucose ({g:.1f} mmol/L) is steady inside your {target_low_mmol:.1f}–{target_high_mmol:.1f} mmol/L target range."
+        act_code = "NO_ACTION"
+        act_head = "All looks stable"
+        act_icon = "✅"
+        act_cat = "Informational observation"
+        act_why = f"Actual glucose ({g:.1f} mmol/L) is inside target range with minimal movement ({roc_v*60:+.1f} mmol/L/hr)."
+        act_exp = "Sensor readings are current and moving minimally within your configured target boundaries."
+        next_chk = "Continue routine checks as normal (or check anytime you feel different)."
 
     return GlucoseInterpretation(
         has_valid_glucose=True,
-        glucose_mmol=g_val,
+        glucose_mmol=g,
         kalman_mmol=kalman_mmol,
-        roc_mmol_min=roc,
+        roc_mmol_min=roc_v,
         direction_arrow=arrow,
         direction_label=dir_label,
-        rate_plain_english=rate_english,
-        range_status_code=range_code,
-        range_sentence=range_sentence,
+        rate_plain_english=rate_plain,
+        range_status_code=r_code,
+        range_sentence=r_sent,
         freshness_minutes=freshness_min,
         latest_time_str=latest_time_str,
         freshness_label=freshness_label,
         is_stale=is_stale,
-        is_simulated=is_simulated,
-        data_source_badge=source_badge,
-        data_source_tone=source_tone,
-        what_this_means_title=what_title,
-        what_this_means_body=what_body,
+        is_simulated=is_sim,
+        data_source_badge=badge_txt,
+        data_source_tone=badge_tone,
+        what_this_means_title=mean_title,
+        what_this_means_body=mean_body,
         action_state_code=act_code,
-        action_state_heading=act_heading,
+        action_state_heading=act_head,
         action_state_icon=act_icon,
-        action_explanation=act_expl,
+        action_explanation=act_exp,
         next_check_guidance=next_chk,
-        forecast_30m_p50=p50_30,
-        forecast_30m_p10=p10_30,
-        forecast_30m_p90=p90_30,
-        forecast_60m_p50=p50_60,
-        forecast_60m_p10=p10_60,
-        forecast_60m_p90=p90_60,
-        forecast_is_uncertain=forecast_is_uncertain,
+        forecast_30m_p50=f30_p50,
+        forecast_30m_p10=f30_p10,
+        forecast_30m_p90=f30_p90,
+        forecast_60m_p50=f60_p50,
+        forecast_60m_p10=f60_p10,
+        forecast_60m_p90=f60_p90,
+        forecast_is_uncertain=uncertain_forecast,
         warnings=warnings,
+        sensor_connection_state=conn_state,
+        sensor_quality_label=qual_lbl,
+        is_unreliable_sensor=is_unreliable,
+        action_category_badge=act_cat,
+        action_why_status=act_why,
+        prediction_summary_plain=pred_plain,
+        prediction_confidence_plain=conf_plain,
     )
+
+
+def _c1_fast_aest_x(dt_col: pd.Series) -> np.ndarray:
+    """Strips tz metadata while preserving AEST wall-clock time for fast C/NumPy Plotly serialization."""
+    if hasattr(dt_col.dt, "tz") and dt_col.dt.tz is not None:
+        return dt_col.dt.tz_localize(None).to_numpy()
+    return dt_col.to_numpy()
+
+
+def _c1_fast_scalar_aest(dt_val: Any) -> Any:
+    ts = pd.Timestamp(dt_val)
+    if ts.tzinfo is not None:
+        ts = ts.tz_convert(AEST_TZ).tz_localize(None)
+    return ts.to_pydatetime()
+
+
+def _c1_series_to_epoch_ns(dt_series: pd.Series) -> np.ndarray:
+    return pd.to_datetime(dt_series, utc=True, errors="coerce").dt.as_unit("ns").astype("int64").to_numpy()
+
+
+def _c1_scalar_to_epoch_ns(dt_val: Any) -> int:
+    ts = pd.Timestamp(dt_val)
+    ts = ts.tz_localize(AEST_TZ) if ts.tzinfo is None else ts.tz_convert("UTC")
+    return int(ts.as_unit("ns").value)
 
 
 def _prepare_aest_dataframe(cgm_df: pd.DataFrame) -> pd.DataFrame:
@@ -793,6 +787,7 @@ def _prepare_aest_dataframe(cgm_df: pd.DataFrame) -> pd.DataFrame:
 
 
 
+@st.cache_data(ttl=30, show_spinner=False)
 def _fetch_logged_insulin_events(
     start_aest: datetime,
     end_aest: datetime,
@@ -866,10 +861,9 @@ def _build_human_trajectory_figure(
     target_high: float = 10.0,
     insulin_events: Optional[List[Dict[str, Any]]] = None,
 ) -> go.Figure:
-    """Builds the high-contrast, accessible glucose trajectory & forecast Plotly figure."""
+    """Builds the high-contrast glucose trajectory & forecast Plotly figure (vectorized, lean JSON, [ns]-safe)."""
     fig = go.Figure()
 
-    # Configured target range shading
     fig.add_hrect(
         y0=target_low,
         y1=target_high,
@@ -879,33 +873,23 @@ def _build_human_trajectory_figure(
         annotation_position="top left",
         annotation_font=dict(size=13, color="#7ee787"),
     )
-    fig.add_hline(
-        y=target_high,
-        line_dash="dash",
-        line_color="#e3b341",
-        line_width=1.5,
-    )
-    fig.add_hline(
-        y=target_low,
-        line_dash="dash",
-        line_color="#ff7b72",
-        line_width=1.5,
-    )
-    fig.add_hline(
-        y=3.0,
-        line_dash="dot",
-        line_color="#f85149",
-        line_width=1.2,
-    )
+    fig.add_hline(y=target_high, line_dash="dash", line_color="#e3b341", line_width=1.5)
+    fig.add_hline(y=target_low, line_dash="dash", line_color="#ff7b72", line_width=1.5)
+    fig.add_hline(y=3.0, line_dash="dot", line_color="#f85149", line_width=1.2)
 
+    y_max = 15.5
     if not window_df.empty:
-        x_times = window_df["aest_dt"]
+        g_numeric = window_df["glucose_mmol"].to_numpy(dtype=float)
+        max_obs = float(np.nanmax(g_numeric)) if np.isfinite(g_numeric).any() else 14.0
+        y_max = max(14.5, min(26.0, max_obs + 2.0))
+        x_times = _c1_fast_aest_x(window_df["aest_dt"])
+        ScatterCls = go.Scattergl if len(window_df) > 2500 else go.Scatter
 
         # 1. BLUE: Actual sensor readings
         fig.add_trace(
-            go.Scatter(
+            ScatterCls(
                 x=x_times,
-                y=window_df["glucose_mmol"],
+                y=g_numeric,
                 mode="lines+markers",
                 name="Actual sensor readings (Blue)",
                 line=dict(color="#58a6ff", width=2.2),
@@ -914,42 +898,33 @@ def _build_human_trajectory_figure(
             )
         )
 
-        # 2. GREEN: Smoothed glucose trend (where causal Kalman filtered series exists)
-        kal_col = None
-        for candidate in ("kalman_glucose_mmol", "kalman_mmol", "kalman_filtered"):
-            if candidate in window_df.columns and window_df[candidate].notna().any():
-                kal_col = candidate
-                break
+        # 2. GREEN: Vectorized Smoothed Kalman trend (zero Python iterrows()!)
+        kal_col = next(
+            (c for c in ("kalman_glucose_mmol", "kalman_mmol", "kalman_filtered") if c in window_df.columns and window_df[c].notna().any()),
+            None,
+        )
         if kal_col is not None:
-            kal_y = pd.to_numeric(window_df[kal_col], errors="coerce").copy()
-            # Break green line whenever consecutive valid Kalman points are > 6 minutes apart
-            valid_kal = window_df.loc[kal_y.notna(), "aest_dt"]
-            if len(valid_kal) >= 2:
-                gap_mask = valid_kal.diff().dt.total_seconds().div(60.0) > 6.0
-                gap_indices = valid_kal.index[gap_mask]
-                # Insert explicit NaN break points right before each gap so Plotly never draws diagonal bridges
-                kal_segments_x = []
-                kal_segments_y = []
-                prev_t = None
-                for idx_row, row_w in window_df.iterrows():
-                    yv = kal_y.loc[idx_row]
-                    tv = row_w["aest_dt"]
-                    if pd.isna(yv):
-                        kal_segments_x.append(tv)
-                        kal_segments_y.append(np.nan)
-                    else:
-                        if prev_t is not None and (tv - prev_t).total_seconds() > 360.0:
-                            kal_segments_x.append(prev_t + timedelta(seconds=1))
-                            kal_segments_y.append(np.nan)
-                        kal_segments_x.append(tv)
-                        kal_segments_y.append(float(yv))
-                        prev_t = tv
+            kal_arr = pd.to_numeric(window_df[kal_col], errors="coerce").to_numpy(dtype=float)
+            ts_ns_all = _c1_series_to_epoch_ns(window_df["aest_dt"])
+            valid_idx = np.flatnonzero(np.isfinite(kal_arr))
+            if len(valid_idx) >= 2:
+                # Find consecutive valid Kalman points > 360s (6 min) apart in vectorized NumPy
+                dt_sec = np.diff(ts_ns_all[valid_idx]) / 1e9
+                gap_pos = valid_idx[1:][dt_sec > 360.0]
+                if len(gap_pos) > 0:
+                    kal_x_obj = x_times.astype(object)
+                    ins_x = x_times[gap_pos]
+                    kal_segments_x = np.insert(kal_x_obj, gap_pos, ins_x).tolist()
+                    kal_segments_y = np.insert(kal_arr, gap_pos, np.nan)
+                else:
+                    kal_segments_x = x_times
+                    kal_segments_y = kal_arr
             else:
-                kal_segments_x = list(window_df["aest_dt"])
-                kal_segments_y = list(kal_y)
+                kal_segments_x = x_times
+                kal_segments_y = kal_arr
 
             fig.add_trace(
-                go.Scatter(
+                ScatterCls(
                     x=kal_segments_x,
                     y=kal_segments_y,
                     mode="lines",
@@ -960,10 +935,9 @@ def _build_human_trajectory_figure(
                 )
             )
 
-        # Highlight current glucose position clearly
         last_row = window_df.iloc[-1]
-        last_t = last_row["aest_dt"]
-        last_g = float(last_row["glucose_mmol"])
+        last_t = _c1_fast_scalar_aest(last_row["aest_dt"])
+        last_g = float(g_numeric[-1])
 
         fig.add_trace(
             go.Scatter(
@@ -974,22 +948,16 @@ def _build_human_trajectory_figure(
                 text=[f"Now: {last_g:.1f} {interp.direction_arrow}"],
                 textposition="top center",
                 textfont=dict(size=13, color="#ffffff"),
-                marker=dict(
-                    size=13,
-                    color="#ffffff",
-                    line=dict(width=3, color="#58a6ff"),
-                ),
+                marker=dict(size=13, color="#ffffff", line=dict(width=3, color="#58a6ff")),
                 hovertemplate=f"<b>Current reading ({interp.direction_label})</b><br>%{{x|%I:%M %p}}: <b>{last_g:.1f} mmol/L</b><extra></extra>",
             )
         )
 
-        # 3. PURPLE + SHADED AREA: Predicted glucose trajectory & uncertainty cone (separated from historical)
+        # 3. PURPLE + SHADED AREA: Forecast cone
         f_map_fig = _resolve_forecasts_map(gnn_pred)
         kal_anchor = float(interp.kalman_mmol) if (interp.kalman_mmol is not None and np.isfinite(interp.kalman_mmol)) else last_g
         pts_t = [last_t]
-        pts_p10 = [kal_anchor]
-        pts_p50 = [kal_anchor]
-        pts_p90 = [kal_anchor]
+        pts_p10, pts_p50, pts_p90 = [kal_anchor], [kal_anchor], [kal_anchor]
         for h_min in (15, 30, 60):
             p10, p50, p90 = f_map_fig.get(h_min, (None, None, None))
             if p50 is not None:
@@ -998,9 +966,7 @@ def _build_human_trajectory_figure(
                 pts_p10.append(p10 if p10 is not None else p50)
                 pts_p90.append(p90 if p90 is not None else p50)
 
-        # Extend x-axis slightly to the right so the +60m purple forecast & "Now" label never get clipped
         if len(pts_t) > 1:
-            # Shaded uncertainty band (p10 to p90)
             fig.add_trace(
                 go.Scatter(
                     x=pts_t + pts_t[::-1],
@@ -1012,7 +978,6 @@ def _build_human_trajectory_figure(
                     hoverinfo="skip",
                 )
             )
-            # Purple dotted median forecast trajectory
             fig.add_trace(
                 go.Scatter(
                     x=pts_t,
@@ -1025,67 +990,54 @@ def _build_human_trajectory_figure(
                 )
             )
 
-    # 4. LOGGED INSULIN NOTIFICATIONS (NovoRapid, Toujeo, Levemir)
+    # 4. VECTORIZED LOGGED INSULIN NOTIFICATIONS (0 add_vline layout shapes + [ns]-safe timestamp interpolation)
     if insulin_events and not window_df.empty:
         brand_styles = {
-            "NOVORAPID": {
-                "label": "Logged NovoRapid (Amber ▼)",
-                "short": "NR",
-                "color": "#ffa657",
-                "symbol": "triangle-down",
-                "y_offset": 0.65,
-                "text_pos": "top center",
-            },
-            "TOUJEO": {
-                "label": "Logged Toujeo (Cyan ◆)",
-                "short": "Toujeo",
-                "color": "#39c5cf",
-                "symbol": "diamond",
-                "y_offset": 0.85,
-                "text_pos": "top center",
-            },
-            "LEVEMIR": {
-                "label": "Logged Levemir (Pink ■)",
-                "short": "Levemir",
-                "color": "#f778ba",
-                "symbol": "square",
-                "y_offset": -0.85,
-                "text_pos": "bottom center",
-            },
+            "NOVORAPID": {"label": "Logged NovoRapid (Amber ▼)", "short": "NR", "color": "#ffa657", "symbol": "triangle-down", "y_offset": 0.65, "text_pos": "top center"},
+            "TOUJEO": {"label": "Logged Toujeo (Cyan ◆)", "short": "Toujeo", "color": "#39c5cf", "symbol": "diamond", "y_offset": 0.85, "text_pos": "top center"},
+            "LEVEMIR": {"label": "Logged Levemir (Pink ■)", "short": "Levemir", "color": "#f778ba", "symbol": "square", "y_offset": -0.85, "text_pos": "bottom center"},
         }
-
-        ts_numeric = window_df["aest_dt"].astype("int64").to_numpy()
+        ts_numeric = _c1_series_to_epoch_ns(window_df["aest_dt"])
         g_numeric = window_df["glucose_mmol"].to_numpy(dtype=float)
 
         grouped: Dict[str, List[Dict[str, Any]]] = {"NOVORAPID": [], "TOUJEO": [], "LEVEMIR": []}
+        vline_xs_by_brand: Dict[str, List[Any]] = {"NOVORAPID": [], "TOUJEO": [], "LEVEMIR": []}
+
         for ev in insulin_events:
             b = ev.get("brand", "")
             if b not in grouped:
                 continue
-            ev_ns = pd.Timestamp(ev["aest_dt"]).value
+            ev_ns = _c1_scalar_to_epoch_ns(ev["aest_dt"])
             g_at_ev = float(np.interp(ev_ns, ts_numeric, g_numeric))
             ev_copy = dict(ev)
             ev_copy["g_anchor"] = g_at_ev
+            ev_copy["naive_dt"] = _c1_fast_scalar_aest(ev["aest_dt"])
             grouped[b].append(ev_copy)
-
-            # Subtle vertical timestamp guide line for each logged injection
-            fig.add_vline(
-                x=ev["aest_dt"],
-                line_dash="dot",
-                line_width=1.2,
-                line_color=brand_styles[b]["color"],
-                opacity=0.45,
-            )
+            vline_xs_by_brand[b].extend([ev_copy["naive_dt"], ev_copy["naive_dt"], None])
 
         for b_key in ("NOVORAPID", "TOUJEO", "LEVEMIR"):
+            v_xs = vline_xs_by_brand[b_key]
+            if v_xs:
+                n_seg = len(v_xs) // 3
+                fig.add_trace(
+                    go.Scatter(
+                        x=v_xs,
+                        y=[2.0, y_max, None] * n_seg,
+                        mode="lines",
+                        line=dict(color=brand_styles[b_key]["color"], width=1.2, dash="dot"),
+                        opacity=0.45,
+                        hoverinfo="skip",
+                        showlegend=False,
+                    )
+                )
+
             evs = grouped[b_key]
             if not evs:
                 continue
             st_cfg = brand_styles[b_key]
-            xs = [e["aest_dt"] for e in evs]
+            xs = [e["naive_dt"] for e in evs]
             ys = [max(2.4, e["g_anchor"] + st_cfg["y_offset"]) for e in evs]
-            labels = []
-            hovers = []
+            labels, hovers = [], []
             for e in evs:
                 u_val = e["units"]
                 u_str = f"{u_val:.0f}U" if abs(u_val - round(u_val)) < 1e-6 else f"{u_val:.1f}U"
@@ -1109,23 +1061,13 @@ def _build_human_trajectory_figure(
                     textposition=st_cfg["text_pos"],
                     textfont=dict(size=12, color=st_cfg["color"]),
                     customdata=hovers,
-                    marker=dict(
-                        size=13,
-                        color=st_cfg["color"],
-                        symbol=st_cfg["symbol"],
-                        line=dict(width=1.5, color="#0d1117"),
-                    ),
+                    marker=dict(size=13, color=st_cfg["color"], symbol=st_cfg["symbol"], line=dict(width=1.5, color="#0d1117")),
                     hovertemplate="%{customdata}<extra></extra>",
                 )
             )
 
-    y_max = 15.5
-    if not window_df.empty:
-        max_obs = float(window_df["glucose_mmol"].max())
-        y_max = max(14.5, min(26.0, max_obs + 2.0))
-
     fig.update_layout(
-        template="plotly_dark",
+        template="none",
         paper_bgcolor="#0d1117",
         plot_bgcolor="#0d1117",
         height=430,
@@ -1188,6 +1130,553 @@ def _estimate_sensor_completeness_pct(df_period: pd.DataFrame, elapsed_minutes: 
     else:
         note = "Partial sensor coverage — treat percentages as preliminary"
     return pct, note
+
+
+
+def _render_inline_svg_sparkline(
+    values: List[float],
+    color: str = "#58a6ff",
+    width: int = 260,
+    height: int = 42,
+    now_idx: Optional[int] = None,
+    ref_bands: Optional[Tuple[float, float]] = None,
+    footer_left: str = "",
+    footer_right: str = "",
+) -> str:
+    """Renders a zero-dependency inline SVG sparkline (solid history + dashed future projection) for dark HTML cards."""
+    clean = [float(v) if (v is not None and np.isfinite(v)) else 0.0 for v in values]
+    if len(clean) < 2:
+        return ""
+
+    vmin, vmax = min(clean), max(clean)
+    if ref_bands is not None:
+        vmin = min(vmin, ref_bands[0])
+        vmax = max(vmax, ref_bands[1])
+    span = (vmax - vmin) if (vmax - vmin) > 1e-6 else 1.0
+    pad_x, pad_y = 4.0, 5.0
+    usable_w = width - 2 * pad_x
+    usable_h = height - 2 * pad_y
+
+    # When values are completely flat at 0, draw flat baseline near bottom
+    all_zero = max(abs(v) for v in clean) < 1e-6
+    pts: List[Tuple[float, float]] = []
+    for i, v in enumerate(clean):
+        x = pad_x + (i / (len(clean) - 1)) * usable_w
+        if all_zero:
+            y = height - pad_y
+        else:
+            y = (height - pad_y) - ((v - vmin) / span) * usable_h
+        pts.append((x, y))
+
+    ref_svg = ""
+    if ref_bands is not None and not all_zero:
+        y_lo = (height - pad_y) - ((ref_bands[0] - vmin) / span) * usable_h
+        y_hi = (height - pad_y) - ((ref_bands[1] - vmin) / span) * usable_h
+        ref_svg = (
+            f'<rect x="{pad_x:.1f}" y="{min(y_lo, y_hi):.1f}" width="{usable_w:.1f}" '
+            f'height="{max(1.5, abs(y_lo - y_hi)):.1f}" fill="#2ea043" fill-opacity="0.13"/>'
+        )
+
+    if now_idx is not None and 0 < now_idx < len(pts) - 1:
+        past_pts = pts[: now_idx + 1]
+        fut_pts = pts[now_idx:]
+        past_str = " ".join(f"{x:.1f},{y:.1f}" for x, y in past_pts)
+        fut_str = " ".join(f"{x:.1f},{y:.1f}" for x, y in fut_pts)
+        area_str = (
+            f"{past_pts[0][0]:.1f},{height - 2:.1f} "
+            + past_str
+            + f" {past_pts[-1][0]:.1f},{height - 2:.1f}"
+        )
+        nx, ny = pts[now_idx]
+        curves_svg = (
+            f'<polygon points="{area_str}" fill="{color}" fill-opacity="0.16"/>'
+            f'<polyline fill="none" stroke="{color}" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" points="{past_str}"/>'
+            f'<polyline fill="none" stroke="{color}" stroke-width="1.8" stroke-dasharray="3,3" stroke-opacity="0.82" stroke-linecap="round" points="{fut_str}"/>'
+            f'<line x1="{nx:.1f}" y1="2" x2="{nx:.1f}" y2="{height - 1}" stroke="#c9d1d9" stroke-width="1" stroke-dasharray="2,2" opacity="0.55"/>'
+            f'<circle cx="{nx:.1f}" cy="{ny:.1f}" r="3.3" fill="{color}" stroke="#0d1117" stroke-width="1.3"/>'
+        )
+    else:
+        pts_str = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
+        area_str = f"{pts[0][0]:.1f},{height - 2:.1f} " + pts_str + f" {pts[-1][0]:.1f},{height - 2:.1f}"
+        lx, ly = pts[-1]
+        curves_svg = (
+            f'<polygon points="{area_str}" fill="{color}" fill-opacity="0.15"/>'
+            f'<polyline fill="none" stroke="{color}" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" points="{pts_str}"/>'
+            f'<circle cx="{lx:.1f}" cy="{ly:.1f}" r="3.1" fill="{color}" stroke="#0d1117" stroke-width="1.3"/>'
+        )
+
+    footer_html = ""
+    if footer_left or footer_right:
+        footer_html = (
+            f'<div style="display:flex; justify-content:space-between; font-size:0.76rem; color:#8b949e; margin-top:1px; margin-bottom:3px;">'
+            f'<span>{footer_left}</span><span>{footer_right}</span>'
+            f'</div>'
+        )
+
+    return (
+        f'<svg width="100%" height="{height}" viewBox="0 0 {width} {height}" '
+        f'preserveAspectRatio="none" style="margin-top:8px; display:block; overflow:visible;">'
+        f'{ref_svg}{curves_svg}</svg>{footer_html}'
+    )
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def _compute_pk_sparkline_series(
+    now_utc: datetime,
+    tenant_id: Optional[str] = None,
+    fallback_novo: float = 0.0,
+    fallback_carb: float = 0.0,
+    fallback_bg: float = 0.69,
+) -> Dict[str, Any]:
+    """Evaluates active NovoRapid IOB, Basal U/hr, and Carb g/min from -4h to +2h at 5-minute resolution."""
+    grid_offsets_min = list(range(-240, 125, 5))  # 73 points; index 48 == Now (0m)
+    now_idx = grid_offsets_min.index(0)
+    novo_series: List[float] = []
+    carb_series: List[float] = []
+    basal_series: List[float] = []
+
+    try:
+        from app.config.settings import settings
+        from app.database.sqlite import SessionLocal
+        from app.ml.physion_inference import _compute_logged_novorapid_and_carbs_at
+        from app.models.orm import MetabolicEventRecord
+        from app.simulator.metabolic_simulator import compute_scheduled_basal_rates_u_hr
+
+        cutoff = (now_utc - timedelta(hours=30)).replace(tzinfo=None)
+        with SessionLocal() as db:
+            q = db.query(MetabolicEventRecord).filter(MetabolicEventRecord.timestamp >= cutoff)
+            if tenant_id and hasattr(MetabolicEventRecord, "tenant_id"):
+                q = q.filter(MetabolicEventRecord.tenant_id == tenant_id)
+            events = q.all()
+
+        from app.ml.physion_inference import _safe_fetch_thermal_context
+        _vf = float(_safe_fetch_thermal_context().get("vasodilation_factor", 1.0))
+        for off_m in grid_offsets_min:
+            t_eval = now_utc + timedelta(minutes=off_m)
+            n_val, c_val = _compute_logged_novorapid_and_carbs_at(t_eval, events, vasodilation_factor=_vf)
+            t_r, l_r = compute_scheduled_basal_rates_u_hr(
+                t_eval,
+                toujeo_daily_u=settings.TOUJEO_DAILY_UNITS,
+                levemir_daily_u=settings.LEVEMIR_DAILY_UNITS,
+            )
+            novo_series.append(float(n_val or 0.0))
+            carb_series.append(float(c_val or 0.0))
+            basal_series.append(round(float(t_r or 0.0), 3) + round(float(l_r or 0.0), 3))
+    except Exception:
+        novo_series = [fallback_novo for _ in grid_offsets_min]
+        carb_series = [fallback_carb for _ in grid_offsets_min]
+        basal_series = [fallback_bg for _ in grid_offsets_min]
+
+    return {
+        "now_idx": now_idx,
+        "novo": novo_series,
+        "carb": carb_series,
+        "basal": basal_series,
+        "novo_plus1h": novo_series[min(len(novo_series) - 1, now_idx + 12)],
+        "carb_plus1h": carb_series[min(len(carb_series) - 1, now_idx + 12)],
+    }
+
+
+def _compute_perf_subwindow_sparklines(
+    df_all: pd.DataFrame,
+    perf_df: pd.DataFrame,
+    period_choice: str,
+    latest_anchor: datetime,
+    target_low: float,
+    target_high: float,
+) -> Dict[str, Any]:
+    """Computes chronological sub-bucket sparkline arrays and prior-period deltas for Glucose Performance Summary."""
+    result: Dict[str, Any] = {
+        "tir_chart": [], "tbr_chart": [], "tar_chart": [], "med_chart": [], "cv_chart": [],
+        "d_tir": None, "d_tbr": None, "d_tar": None, "d_med": None, "d_cv": None,
+        "delta_suffix": "",
+    }
+    if perf_df.empty or len(perf_df) < 4:
+        return result
+
+    if period_choice == "Last 6 hours":
+        freq = "30min"
+        prior_df = df_all[
+            (df_all["aest_dt"] >= (latest_anchor - timedelta(hours=12)))
+            & (df_all["aest_dt"] < (latest_anchor - timedelta(hours=6)))
+        ]
+        result["delta_suffix"] = "vs prior 6h"
+    elif period_choice == "Last 24 hours":
+        freq = "2h"
+        prior_df = df_all[
+            (df_all["aest_dt"] >= (latest_anchor - timedelta(hours=48)))
+            & (df_all["aest_dt"] < (latest_anchor - timedelta(hours=24)))
+        ]
+        result["delta_suffix"] = "vs prior 24h"
+    else:
+        span_h = max(1.0, (perf_df["aest_dt"].max() - perf_df["aest_dt"].min()).total_seconds() / 3600.0)
+        freq = "1D" if span_h >= 72.0 else "4h"
+        prior_df = pd.DataFrame()
+        result["delta_suffix"] = ""
+
+    tmp = perf_df.set_index("aest_dt").sort_index()
+    for _, grp in tmp.resample(freq):
+        g = grp["glucose_mmol"].dropna()
+        if len(g) < 2:
+            continue
+        m_val = float(g.mean())
+        result["tir_chart"].append(round(float(((g >= target_low) & (g <= target_high)).mean() * 100.0), 1))
+        result["tbr_chart"].append(round(float((g < target_low).mean() * 100.0), 1))
+        result["tar_chart"].append(round(float((g > target_high).mean() * 100.0), 1))
+        result["med_chart"].append(round(float(g.median()), 2))
+        result["cv_chart"].append(round(float((g.std(ddof=0) / m_val) * 100.0) if m_val > 0 else 0.0, 1))
+
+    if not prior_df.empty and len(prior_df) >= 10:
+        gp = prior_df["glucose_mmol"].dropna()
+        gc = perf_df["glucose_mmol"].dropna()
+        if len(gp) >= 10 and len(gc) >= 4:
+            mp, mc = float(gp.mean()), float(gc.mean())
+            result["d_tir"] = float(((gc >= target_low) & (gc <= target_high)).mean() * 100.0) - float(((gp >= target_low) & (gp <= target_high)).mean() * 100.0)
+            result["d_tbr"] = float((gc < target_low).mean() * 100.0) - float((gp < target_low).mean() * 100.0)
+            result["d_tar"] = float((gc > target_high).mean() * 100.0) - float((gp > target_high).mean() * 100.0)
+            result["d_med"] = float(gc.median()) - float(gp.median())
+            cv_p = (float(gp.std(ddof=0)) / mp * 100.0) if mp > 0 else 0.0
+            cv_c = (float(gc.std(ddof=0)) / mc * 100.0) if mc > 0 else 0.0
+            result["d_cv"] = cv_c - cv_p
+
+    return result
+
+
+
+def _classify_aest_meal_period(dt_aest: datetime) -> Tuple[str, str]:
+    """Maps current AEST clock time to user-defined meal period + circadian physiology note."""
+    hr = dt_aest.hour + dt_aest.minute / 60.0
+    if 4.0 <= hr <= 9.0:
+        return (
+            "☀️ Breakfast Window (4–9 AM)",
+            "Morning cortisol & hepatic glucose release (NODE-09) typically add mild upward resistance in this window.",
+        )
+    if 11.0 <= hr <= 14.0:
+        return (
+            "🌤️ Lunch Window (11 AM–2 PM)",
+            "Midday period — historically your Afternoon (12–6 PM) block carries the highest post-meal >10 mmol/L exposure.",
+        )
+    if 17.0 <= hr <= 20.0:
+        return (
+            "🌙 Dinner Window (5–8 PM)",
+            "Evening meal period — watch delayed high-fat/protein tails and evening NovoRapid stacking before your 9 PM dip window.",
+        )
+    if 0.0 <= hr < 4.0:
+        return (
+            "🌌 Overnight Fasting Window (12–4 AM)",
+            "Basal-dominated window (NODE-05 Toujeo + NODE-06 Levemir); sudden isolated drops can also reflect sensor arm pressure (NODE-10).",
+        )
+    return (
+        "🍎 Between-Meal / Snack Window",
+        "Transition window — active bolus tails (NODE-04) and late meal digestion (NODE-03) dominate movement.",
+    )
+
+
+def _compute_upcoming_hour_historical_habit(
+    window_df: pd.DataFrame,
+    now_aest: datetime,
+) -> Tuple[Optional[float], Optional[float], int]:
+    """Computes multi-day historical median (p50) and low-cushion (p25) for [now .. now+60m] time-of-day."""
+    if window_df is None or window_df.empty or "aest_dt" not in window_df.columns:
+        return None, None, 0
+    now_m = now_aest.hour * 60 + now_aest.minute
+    mins = window_df["aest_dt"].dt.hour * 60 + window_df["aest_dt"].dt.minute
+    diff = (mins - now_m) % 1440
+    sub = window_df[(diff >= 0) & (diff <= 75)]
+    n_days = int(sub["aest_dt"].dt.date.nunique()) if not sub.empty else 0
+    if len(sub) < 12 or n_days < 2:
+        return None, None, n_days
+    g = sub["glucose_mmol"].dropna().to_numpy(dtype=float)
+    return float(np.percentile(g, 50)), float(np.percentile(g, 25)), n_days
+
+
+def _enrich_interpretation_with_pk_and_forecast(
+    interp: GlucoseInterpretation,
+    novo_u: float,
+    rem_carbs_g: float,
+    carb_gm: float,
+    window_df: pd.DataFrame,
+    gnn_pred: Optional[dict] = None,
+    wear_h: float = 72.0,
+    target_low: float = 3.9,
+    target_high: float = 10.0,
+) -> None:
+    """
+    Human-Centred Level-2 & Level-3 PK/Forecast Synthesizer:
+    - Translates logged meal carbs & logged NovoRapid estimates into everyday language for Level 2
+      (removing NODE-XX codes, hardcoded 1:10g negative-insulin subtraction, and unlabelled med 13.0 strings).
+    - Preserves full NODE-01..15 technical driver diagnostics and sample-disclosed historical time-of-day
+      context inside interp.technical_drivers_list and interp.historical_context_note for Level 3.
+    """
+    if not interp.has_valid_glucose or interp.is_stale or interp.glucose_mmol is None:
+        return
+
+    gnn_pred = gnn_pred or {}
+    g_now = float(interp.glucose_mmol)
+    roc = float(interp.roc_mmol_min or 0.0)
+    roc_hr = roc * 60.0
+
+    now_aest = (
+        window_df["aest_dt"].iloc[-1].to_pydatetime()
+        if (window_df is not None and not window_df.empty and "aest_dt" in window_df.columns)
+        else datetime.now(timezone.utc).astimezone(AEST_TZ)
+    )
+    period_label, period_phys_note = _classify_aest_meal_period(now_aest)
+    interp.meal_period_label = period_label
+
+    # Historical clock comparison — kept strictly separate from predicted trajectory, with units & sample-day count!
+    hist_p50, hist_p25, hist_days = _compute_upcoming_hour_historical_habit(window_df, now_aest)
+    if hist_p50 is not None and hist_p25 is not None:
+        maturity_tag = f"across {hist_days} recorded days" if hist_days >= 5 else f"preliminary sample — only {hist_days} recorded days"
+        interp.historical_context_note = (
+            f"Past readings at this time of day ({period_label.split('(')[0].strip()}, +1 hr window {maturity_tag}): "
+            f"historical median {hist_p50:.1f} mmol/L (25th percentile {hist_p25:.1f} mmol/L). "
+            "This reflects past recorded days, not today's live prediction."
+        )
+
+    # Plain-English Level 2 Meal & Insulin Context (zero NODE-XX jargon, zero uncalibrated 1:10g net subtraction)
+    plain_pk_sentences: List[str] = []
+    has_active_ins = novo_u >= 0.35
+    has_active_carbs = rem_carbs_g >= 5.0 or carb_gm >= 0.08
+
+    if has_active_ins and has_active_carbs:
+        plain_pk_sentences.append(
+            f"Rapid-acting insulin from an earlier logged dose may still be working (estimated ~{novo_u:.2f} U remaining) "
+            f"while your body continues absorbing carbohydrates from a logged meal (estimated ~{rem_carbs_g:.0f} g still digesting)."
+        )
+    elif has_active_ins:
+        plain_pk_sentences.append(
+            f"Rapid-acting insulin from an earlier logged dose is estimated to still be active (~{novo_u:.2f} U remaining; population model estimate), "
+            "with little or no logged meal carbohydrate remaining."
+        )
+    elif has_active_carbs:
+        plain_pk_sentences.append(
+            f"Carbohydrates from a recently logged meal are estimated to be absorbing (~{rem_carbs_g:.0f} g remaining), "
+            "with minimal active rapid-acting insulin logged."
+        )
+
+    if wear_h >= 312.0:
+        plain_pk_sentences.append(
+            f"Your sensor is in its final wear days (Day {wear_h/24.0:.1f} of 15), when readings can occasionally show slightly wider drift."
+        )
+
+    if plain_pk_sentences:
+        interp.what_this_means_body = interp.what_this_means_body.rstrip() + " " + " ".join(plain_pk_sentences)
+
+    # Escalate observational monitoring reminder transparently if notable active insulin is present near lower-mid range without carbs
+    if g_now >= target_low and g_now <= 5.4 and novo_u >= 1.2 and rem_carbs_g < 8.0 and roc_hr <= 0.3:
+        if interp.action_state_code == "NO_ACTION":
+            interp.action_state_code = "KEEP_AN_EYE"
+            interp.action_state_heading = "Keep an eye on this"
+            interp.action_state_icon = "👀"
+            interp.action_category_badge = "Monitoring reminder"
+            interp.action_why_status = (
+                f"Estimated active rapid insulin (~{novo_u:.2f} U from logs) is present while glucose is {g_now:.1f} mmol/L with minimal logged carbs remaining."
+            )
+            interp.action_explanation = (
+                "Remaining rapid-acting insulin from an earlier logged dose may continue pulling glucose downward over the next 60–90 minutes."
+            )
+            interp.next_check_guidance = "Check your glucose trend again in 15–20 minutes."
+    elif novo_u >= 3.0 and interp.action_state_code == "NO_ACTION":
+        interp.action_state_code = "KEEP_AN_EYE"
+        interp.action_state_heading = "Keep an eye on this"
+        interp.action_state_icon = "👀"
+        interp.action_category_badge = "Monitoring reminder"
+        interp.action_why_status = (
+            f"Substantial rapid-acting insulin is estimated active (~{novo_u:.2f} U from logged doses) while glucose is {g_now:.1f} mmol/L."
+        )
+        interp.action_explanation = (
+            "A larger active rapid-acting insulin tail can shift glucose over the next 1–3 hours, even when the current reading appears steady."
+        )
+        interp.next_check_guidance = "Check your glucose trend again in 20–30 minutes (or sooner if you feel any change)."
+
+    # Preserve complete technical NODE-01..15 diagnostics cleanly for Level 3 ("Explore your physiological insights")
+    therm = gnn_pred.get("ambient_thermal") or {}
+    vaso_amb = float(therm.get("vasodilation_factor", 1.0) or 1.0)
+    t_app = float(therm.get("apparent_temp_c", 24.5) or 24.5)
+    tech_list: List[str] = [f"Time-of-day window: {period_label} — {period_phys_note}"]
+    if has_active_carbs:
+        tech_list.append(
+            f"NODE-03 (Enteric Carb Absorption — Derived estimate): ~{rem_carbs_g:.0f} g remaining ({carb_gm:.2f} g/min appearance rate from logged meals)."
+        )
+    if has_active_ins:
+        tech_list.append(
+            f"NODE-04 (NovoRapid PK — Derived estimate): ~{novo_u:.2f} U estimated active IOB from logged bolus events."
+        )
+    if interp.forecast_30m_p50 is not None:
+        tech_list.append(
+            f"NODE-02/11 (STGNN Vascular & Kinematic State — Model prediction): Current velocity {roc_hr:+.1f} mmol/L/hr vs +30m median {interp.forecast_30m_p50:.1f} mmol/L."
+        )
+    tech_list.append(
+        f"NODE-12 (Ambient Brisbane Thermal Context — Measured weather + Exploratory PK prior): {t_app:.1f} °C feels-like (ambient model factor ×{vaso_amb:.2f})."
+    )
+    tech_list.append(
+        f"NODE-10 (Biosensor Wear — Actual telemetry): {wear_h:.1f} / 360.0 hours (Day {wear_h/24.0:.1f} of 15)."
+    )
+    interp.technical_drivers_list = tech_list
+
+
+@st.cache_data(ttl=60, max_entries=16, show_spinner=False)
+def _cached_c1_trajectory_fig(
+    fp: str,
+    _window_df: pd.DataFrame,
+    _interp: GlucoseInterpretation,
+    _gnn_pred: dict,
+    target_low: float,
+    target_high: float,
+    _insulin_events: Any,
+) -> go.Figure:
+    return _build_human_trajectory_figure(
+        window_df=_window_df,
+        interp=_interp,
+        gnn_pred=_gnn_pred,
+        target_low=target_low,
+        target_high=target_high,
+        insulin_events=_insulin_events,
+    )
+
+
+@st.cache_data(ttl=30, max_entries=16, show_spinner=False)
+def _cached_c1_polar_intel(
+    g_round: float,
+    roc_round: float,
+    novo_round: float,
+    carbs_round: float,
+    f30_round: float,
+    target_low: float,
+    target_high: float,
+) -> Any:
+    from app.ml.polar_glycemic_intelligence import evaluate_polar_glycemic_intelligence
+    return evaluate_polar_glycemic_intelligence(
+        glucose_mmol=g_round,
+        roc_mmol_min=roc_round,
+        novo_iob_u=novo_round,
+        rem_carbs_g=carbs_round,
+        forecast_30m_p50=f30_round,
+        target_low=target_low,
+        target_high=target_high,
+    )
+
+
+@st.cache_data(ttl=60, max_entries=16, show_spinner=False)
+def _cached_c1_polar_hr_df(start_iso: str, end_iso: str) -> pd.DataFrame:
+    from app.ml.polar_glycemic_intelligence import fetch_polar_continuous_hr_aest
+    return fetch_polar_continuous_hr_aest(pd.Timestamp(start_iso).to_pydatetime(), pd.Timestamp(end_iso).to_pydatetime())
+
+
+def _overlay_polar_hr_on_trajectory_fig(fig: go.Figure, hr_df: pd.DataFrame) -> go.Figure:
+    """Adds Polar Vantage M3 5-minute optical Heart Rate onto secondary right y-axis cleanly without mutating cached base figure."""
+    fig_out = go.Figure(fig)
+    if hr_df is None or hr_df.empty:
+        return fig_out
+    x_hr = _c1_fast_aest_x(hr_df["aest_dt"])
+    y_hr = hr_df["hr_bpm"].to_numpy(dtype=float)
+    fig_out.add_trace(
+        go.Scatter(
+            x=x_hr,
+            y=y_hr,
+            yaxis="y2",
+            mode="lines",
+            name="⌚ Polar Optical HR (bpm)",
+            line=dict(color="rgba(255, 123, 114, 0.62)", width=1.8, dash="solid"),
+            fill="tozeroy",
+            fillcolor="rgba(255, 123, 114, 0.05)",
+            hovertemplate="<b>⌚ Polar Heart Rate</b><br>%{x|%I:%M %p}: <b>%{y:.0f} bpm</b><extra></extra>",
+        )
+    )
+    hr_max = max(145.0, float(np.nanmax(y_hr)) + 15.0)
+    fig_out.update_layout(
+        margin=dict(l=55, r=62, t=35, b=55),
+        yaxis2=dict(
+            title=dict(text="Polar HR (bpm)", font=dict(size=12.5, color="#ffa198")),
+            tickfont=dict(size=11.5, color="#ffa198"),
+            overlaying="y",
+            side="right",
+            range=[40.0, hr_max],
+            showgrid=False,
+        ),
+    )
+    return fig_out
+
+
+def _render_polar_tailwinds_vs_headwinds_panel(p_intel: Any) -> None:
+    """
+    Human-Centred Section 5 Renderer: 'What might be influencing your glucose?'
+    Displays 6 explicit transparency attributes per factor without equating correlation to causation.
+    """
+    st.markdown(
+        '<div class="hc-section-heading">What might be influencing your glucose?</div>',
+        unsafe_allow_html=True,
+    )
+    if not getattr(p_intel, "is_connected", False):
+        st.info(
+            "⌚ **Wearable physiological signals currently unavailable:** No synced Polar Vantage M3 heart-rate, activity, "
+            "HRV, sleep, or skin-temperature readings were found. Glucose tracking continues normally without wearable context."
+        )
+        return
+
+    st.markdown(
+        f'<div class="hc-section-subtitle">'
+        f'Observational signals from your Polar Vantage M3 (<strong>{p_intel.summary_pill}</strong>). '
+        f'These measurements represent <em>possible influences and associations</em>, not proven causes of glucose change.'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+
+    def _draw_factor_card(f_item: Any, icon_prefix: str) -> None:
+        st.markdown(
+            f"""
+            <div class="hc-factor-card">
+                <div style="font-weight:700; font-size:1.03rem; color:#ffffff; margin-bottom:6px;">
+                    {icon_prefix} {f_item.title}
+                </div>
+                <div style="margin-bottom:8px;">{f_item.explanation}</div>
+                <div class="hc-factor-meta">
+                    <div><strong>Measured / derived value:</strong> {f_item.actual_value_str}</div>
+                    <div><strong>Signal type:</strong> <span class="hc-prov-tag">{f_item.data_category}</span></div>
+                    <div><strong>Personal baseline comparison:</strong> {f_item.baseline_status}</div>
+                    <div><strong>Signal reliability:</strong> {f_item.reliability_status}</div>
+                    <div><strong>Relationship to glucose:</strong> {f_item.evidence_level}</div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    col_sup, col_mon = st.columns(2, gap="medium")
+    with col_sup:
+        st.markdown("##### ✅ Potentially supportive factors")
+        sup_list = getattr(p_intel, "supportive_factors", None) or getattr(p_intel, "tailwinds", [])
+        if sup_list:
+            for item in sup_list:
+                _draw_factor_card(item, "✅")
+        else:
+            st.caption("No distinct supportive wearable activity or sleep recovery signals stand out right now.")
+
+    with col_mon:
+        st.markdown("##### 🔍 Factors worth monitoring")
+        mon_list = getattr(p_intel, "monitoring_factors", None) or getattr(p_intel, "headwinds", [])
+        if mon_list:
+            for item in mon_list:
+                _draw_factor_card(item, "🔍")
+        else:
+            st.markdown(
+                """
+                <div class="hc-factor-card" style="background: rgba(46, 160, 67, 0.16); border: 1px solid rgba(126, 231, 135, 0.40);">
+                    <div style="font-weight:700; font-size:1.05rem; color:#7ee787; margin-bottom:8px;">
+                        ✓ No wearable issues to flag right now
+                    </div>
+                    <div style="margin-bottom:10px; color:#e6edf3;">
+                        No elevated heart-rate, active-insulin overlap, lower-HRV strain, or disrupted-sleep flags are active in your synced Polar Vantage M3 signals.
+                    </div>
+                    <div class="hc-factor-meta" style="border-top-color: rgba(126, 231, 135, 0.25);">
+                        <div><strong>Status:</strong> <span class="hc-prov-tag" style="background: rgba(46, 160, 67, 0.22); color:#7ee787; border-color:rgba(126,231,135,0.45);">✓ All wearable checks clear</span></div>
+                        <div><strong>Scope:</strong> Observational wearable context only — continue relying on your CGM and symptoms for glucose decisions.</div>
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
 
 
 def render_human_centred_console1(
@@ -1289,18 +1778,68 @@ def render_human_centred_console1(
         recent_points_30m=recent_30m_count,
     )
 
-    # 0. Data Transparency & Target Range Bar
+    # Resolve authoritative active NovoRapid & Carbs before rendering Level 2 so explanations are complete & jargon-free
+    try:
+        from app.dashboard.shared_interpretation import resolve_authoritative_meal_and_insulin_pk as _early_pk_fn
+        _early_pk = _early_pk_fn(local_scope=local_scope)
+        _early_novo_u = float(_early_pk["novo_iob_u"])
+        _early_carb_gm = float(_early_pk["carb_rate_g_min"])
+        _early_rem_carbs = float(_early_pk["remaining_carbs_g"])
+    except Exception:
+        _early_novo_u = float(local_scope.get("novo_iob") or 0.0)
+        _early_carb_gm = 0.0
+        _early_rem_carbs = 0.0
+
+    _enrich_interpretation_with_pk_and_forecast(
+        interp=interp,
+        novo_u=_early_novo_u,
+        rem_carbs_g=_early_rem_carbs,
+        carb_gm=_early_carb_gm,
+        window_df=df_all,
+        gnn_pred=gnn_pred,
+        wear_h=wear_h,
+        target_low=target_low,
+        target_high=target_high,
+    )
+
+    _p_intel = _cached_c1_polar_intel(
+        round(float(g_now or 6.0), 1),
+        round(float(roc_min or 0.0), 3),
+        round(float(_early_novo_u), 2),
+        round(float(_early_rem_carbs), 1),
+        round(float(interp.forecast_30m_p50 if interp.forecast_30m_p50 is not None else (g_now or 6.0)), 1),
+        target_low,
+        target_high,
+    )
+    if getattr(_p_intel, "is_connected", False) and not interp.is_unreliable_sensor and interp.has_valid_glucose:
+        if getattr(_p_intel, "level2_plain_context", "") and _p_intel.level2_plain_context not in interp.what_this_means_body:
+            interp.what_this_means_body = f"{interp.what_this_means_body.rstrip()} {_p_intel.level2_plain_context}"
+        if _p_intel.escalate_to_monitor and interp.action_state_code == "NO_ACTION":
+            interp.action_state_code = "KEEP_AN_EYE"
+            interp.action_state_icon = "👀"
+            interp.action_state_heading = "Keep an eye on this"
+            interp.action_category_badge = "Monitoring reminder"
+            interp.action_why_status = "Elevated heart rate overlaps with estimated active rapid insulin."
+            interp.next_check_guidance = "Recheck your glucose trend in 15 minutes while movement and active insulin overlap."
+
+    # ==========================================================================
+    # LEVEL 1 — IMMEDIATE GLUCOSE AWARENESS & SENSOR RELIABILITY BAR
+    # ==========================================================================
     badge_cls = f"hc-badge hc-badge-{interp.data_source_tone}"
-    badge_dot = "🟢" if interp.data_source_tone == "real" else ("🧪" if interp.data_source_tone == "simulated" else "⚠️")
+    badge_dot = "🟢" if interp.data_source_tone == "real" else ("🧪" if interp.data_source_tone == "simulated" else ("⛔" if interp.data_source_tone == "unavailable" else "⚠️"))
     st.markdown(
         f"""
-        <div class="hc-banner-row" role="status" aria-label="Sensor data source and configured target range">
-            <div>
+        <div class="hc-status-strip" role="status" aria-label="Sensor connection, reading age, and target range">
+            <div style="display:flex; flex-wrap:wrap; align-items:center; gap:12px;">
                 <span class="{badge_cls}">{badge_dot} {interp.data_source_badge}</span>
-                &nbsp;&nbsp;<span>Configured Target Range: <strong>{target_low:.1f}–{target_high:.1f} mmol/L</strong></span>
+                <span><strong>Connection:</strong> {interp.sensor_connection_state}</span>
+                <span>·</span>
+                <span><strong>Latest reading:</strong> {interp.latest_time_str} ({interp.freshness_label})</span>
+                <span>·</span>
+                <span><strong>Reliability:</strong> {interp.sensor_quality_label}</span>
             </div>
-            <div style="color:#b1bac4; font-size:0.90rem;">
-                Observational personal telemetry companion — not for insulin dosing decisions
+            <div>
+                <span>Configured Target Range: <strong>{target_low:.1f}–{target_high:.1f} mmol/L</strong></span>
             </div>
         </div>
         """,
@@ -1308,43 +1847,67 @@ def render_human_centred_console1(
     )
 
     for w_msg in interp.warnings:
-        st.warning(f"⚠️ **Sensor & Data Notice:** {w_msg}")
+        st.warning(f"⚠️ **Sensor & Data Quality Notice:** {w_msg}")
 
-    # 1 & 2. PRIMARY GLUCOSE DISPLAY + DIRECTION & MOVEMENT
-    g_display = f"{interp.glucose_mmol:.1f}" if interp.has_valid_glucose and interp.glucose_mmol is not None else "—"
+    g_display = f"{interp.glucose_mmol:.1f}" if (interp.has_valid_glucose and interp.glucose_mmol is not None) else "—"
+    if interp.range_status_code == "IN_RANGE":
+        r_pill_cls, r_pill_icon = "hc-range-pill hc-range-in", "✓"
+    elif interp.range_status_code in ("ABOVE_RANGE", "HIGH"):
+        r_pill_cls, r_pill_icon = "hc-range-pill hc-range-above", "▲"
+    elif interp.range_status_code in ("BELOW_RANGE", "URGENT_LOW"):
+        r_pill_cls, r_pill_icon = "hc-range-pill hc-range-below", "▼"
+    else:
+        r_pill_cls, r_pill_icon = "hc-range-pill hc-range-unknown", "—"
+
     st.markdown(
         f"""
         <div class="hc-hero-card" role="region" aria-label="Current glucose reading">
-            <div class="hc-eyebrow">Current Glucose</div>
+            <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px;">
+                <div class="hc-eyebrow">Current Glucose · <span class="hc-prov-tag">Actual sensor measurement</span></div>
+                <div style="font-size:0.88rem; color:#c9d1d9;">Observational companion — not for insulin or carb dosing decisions</div>
+            </div>
             <div class="hc-glucose-row">
                 <div>
                     <span class="hc-glucose-value">{g_display}</span>
                     <span class="hc-glucose-unit">mmol/L</span>
                 </div>
-                <div class="hc-trend-pill" aria-label="Glucose trend direction">
+                <div class="hc-trend-pill" aria-label="Glucose movement direction">
                     <span>{interp.direction_arrow}</span>
                     <span>{interp.direction_label}</span>
                 </div>
             </div>
-            <div class="hc-range-line">{interp.range_sentence}</div>
-            <div class="hc-meta-line">
-                <strong>Movement:</strong> {interp.rate_plain_english} &nbsp;·&nbsp;
-                <strong>Latest reading:</strong> {interp.latest_time_str} ({interp.freshness_label})
+            <div>
+                <span class="{r_pill_cls}">{r_pill_icon} {interp.range_sentence}</span>
+            </div>
+            <div class="hc-meta-grid">
+                <div><strong>Rate of change:</strong> {interp.rate_plain_english}</div>
+                <div><strong>Sensor freshness:</strong> {interp.latest_time_str} ({interp.freshness_label})</div>
             </div>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    # 3 & 4. WHAT DOES THIS MEAN? + DO I NEED TO DO ANYTHING?
-    col_mean, col_act = st.columns([1, 1], gap="medium")
+    # ==========================================================================
+    # LEVEL 2 — PERSONAL GLUCOSE INTERPRETATION & ACTION PANEL
+    # ==========================================================================
+    col_mean, col_act = st.columns([1.05, 0.95], gap="medium")
     with col_mean:
         st.markdown(
             f"""
             <div class="hc-panel" role="region" aria-label="What does this mean">
-                <div class="hc-eyebrow">What Does This Mean?</div>
-                <div class="hc-panel-title">💬 {interp.what_this_means_title}</div>
+                <div class="hc-eyebrow">What does this mean?</div>
+                <div class="hc-panel-title">{interp.what_this_means_title}</div>
                 <div class="hc-panel-body">{interp.what_this_means_body}</div>
+                <div class="hc-pred-box">
+                    <div style="margin-bottom:4px;">
+                        <strong>Predicted glucose movement</strong> &nbsp;<span class="hc-prov-tag">Model prediction</span>
+                    </div>
+                    <div>{interp.prediction_summary_plain}</div>
+                    <div style="margin-top:6px; font-size:0.90rem; color:#c9d1d9;">
+                        <strong>How confident is the prediction?</strong> {interp.prediction_confidence_plain}
+                    </div>
+                </div>
             </div>
             """,
             unsafe_allow_html=True,
@@ -1352,427 +1915,590 @@ def render_human_centred_console1(
     with col_act:
         st.markdown(
             f"""
-            <div class="hc-panel hc-action-{interp.action_state_code}" role="region" aria-label="Do I need to do anything">
-                <div class="hc-eyebrow">Do I Need To Do Anything?</div>
+            <div class="hc-panel hc-action-{interp.action_state_code}" role="region" aria-label="What should I do now">
+                <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+                    <div class="hc-eyebrow" style="margin-bottom:0;">What should I do now?</div>
+                    <span class="hc-prov-tag">{interp.action_category_badge}</span>
+                </div>
                 <div class="hc-action-badge">{interp.action_state_icon} {interp.action_state_heading}</div>
-                <div class="hc-panel-body">{interp.action_explanation}</div>
-                <div class="hc-next-check">🕒 <strong>{interp.next_check_guidance}</strong></div>
+                <div class="hc-panel-body">
+                    <div style="margin-bottom:8px;"><strong>Why this status is shown:</strong> {interp.action_why_status}</div>
+                    <div>{interp.action_explanation}</div>
+                </div>
+                <div class="hc-next-check">
+                    <strong>What to monitor next:</strong> {interp.next_check_guidance}
+                </div>
             </div>
             """,
             unsafe_allow_html=True,
         )
 
-    # 5. REDESIGNED RECENT GLUCOSE GRAPH
-    st.markdown('<div class="hc-section-heading">Recent Glucose & Short-Term Trajectory</div>', unsafe_allow_html=True)
-    st.markdown(
-        '<div class="hc-section-subtitle">'
-        "This graph shows your recent glucose readings and the model's estimated short-term trajectory. "
-        "Predictions are estimates, not guaranteed outcomes."
-        "</div>",
-        unsafe_allow_html=True,
-    )
+    # Simplified Wearable Physiology Section (Correlation-safe, 6 transparency fields per factor)
+    _render_polar_tailwinds_vs_headwinds_panel(_p_intel)
 
-    win_choice = st.radio(
-        "Time window to display:",
-        options=["Last 3 hours", "Last 6 hours", "Last 12 hours", "Last 24 hours"],
-        index=1,
-        horizontal=True,
-        key="hc_graph_window_hours",
-    )
-    hours_map = {"Last 3 hours": 3, "Last 6 hours": 6, "Last 12 hours": 12, "Last 24 hours": 24}
-    sel_hours = hours_map[win_choice]
+    # ==========================================================================
+    # LEVEL 3 — PROGRESSIVE DISCLOSURE: EXPLORE YOUR PHYSIOLOGICAL INSIGHTS
+    # ==========================================================================
+    with st.expander("🧭 Explore your physiological insights (Predicted trajectory graph, active insulin & meal context, daily patterns & STGNN diagnostics)", expanded=False):
+        if interp.technical_drivers_list or interp.historical_context_note:
+            with st.expander("🔬 Technical model drivers & historical time-of-day comparison (NODE-01..15)", expanded=False):
+                for _td in interp.technical_drivers_list:
+                    st.markdown(f"- {_td}")
+                if interp.historical_context_note:
+                    st.caption(f"📅 **Historical clock comparison:** {interp.historical_context_note}")
 
-    if not df_all.empty:
-        anchor_end = df_all["aest_dt"].max()
-        window_df = df_all[df_all["aest_dt"] >= (anchor_end - timedelta(hours=sel_hours))].copy()
-    else:
-        window_df = df_all
-
-    active_tenant_id = local_scope.get("active_tenant") or local_scope.get("tenant_id")
-    if not window_df.empty:
-        _win_start = anchor_end - timedelta(hours=sel_hours)
-        _logged_ins_events = _fetch_logged_insulin_events(
-            start_aest=_win_start,
-            end_aest=anchor_end,
-            tenant_id=active_tenant_id,
-        )
-    else:
-        _logged_ins_events = []
-
-    fig = _build_human_trajectory_figure(
-        window_df=window_df,
-        interp=interp,
-        gnn_pred=gnn_pred,
-        target_low=target_low,
-        target_high=target_high,
-        insulin_events=_logged_ins_events,
-    )
-    st.plotly_chart(fig, use_container_width=True)
-
-    with st.expander("📖 How to read the lines and shaded areas on this graph", expanded=False):
+        # 5. REDESIGNED RECENT GLUCOSE GRAPH
+        st.markdown('<div class="hc-section-heading">Actual Sensor Glucose & Predicted Trajectory</div>', unsafe_allow_html=True)
         st.markdown(
-            "- **🔵 BLUE (Actual sensor readings):** Direct glucose measurements recorded by your CGM sensor.\n"
-            "- **🟢 GREEN (Smoothed glucose trend):** Gently filtered trend line that reduces brief minute-to-minute sensor jitter.\n"
-            "- **🟣 PURPLE DOTTED (Predicted glucose trajectory):** The digital-twin model's estimated path over the next 15 to 60 minutes (an estimate, never an actual sensor measurement).\n"
-            "- **🟪 SHADED PURPLE AREA (Model prediction uncertainty):** The likely range around the model's short-term estimate — wider shading means lower certainty.\n"
-            f"- **🟩 GREEN BAND ({target_low:.1f}–{target_high:.1f} mmol/L):** Your configured target glucose range.\n"
-            "- **🔶 AMBER ▼ / 🔷 CYAN ◆ / 🌸 PINK ■ (Logged insulin doses):** Marks each time you logged **NovoRapid** (`NR`), **Toujeo**, or **Levemir** inside the selected time window (hover over any marker to see exact time, units, and notes)."
+            '<div class="hc-section-subtitle">'
+            "This graph shows your recent glucose readings and the model's estimated short-term trajectory. "
+            "Predictions are estimates, not guaranteed outcomes."
+            "</div>",
+            unsafe_allow_html=True,
         )
 
-    # 6. YOUR GLUCOSE TODAY (Midnight AEST -> Now)
-    st.markdown('<div class="hc-section-heading">Your Glucose Today</div>', unsafe_allow_html=True)
-    midnight_today = now_aest.replace(hour=0, minute=0, second=0, microsecond=0)
-    elapsed_today_min = max(1.0, (now_aest - midnight_today).total_seconds() / 60.0)
-    today_df = df_all[df_all["aest_dt"] >= midnight_today].copy() if not df_all.empty else pd.DataFrame()
+        _w_col1, _w_col2 = st.columns([2.6, 1.4])
+        with _w_col1:
+            win_choice = st.radio(
+                "Time window to display:",
+                options=["Last 3 hours", "Last 6 hours", "Last 12 hours", "Last 24 hours"],
+                index=1,
+                horizontal=True,
+                key="hc_graph_window_hours",
+            )
+        with _w_col2:
+            st.markdown("<div style='height:26px;'></div>", unsafe_allow_html=True)
+            _show_polar_hr_overlay = st.checkbox(
+                "⌚ Overlay Polar 5-min Heart Rate (BPM)",
+                value=False,
+                key="hc_overlay_polar_hr",
+            )
+        hours_map = {"Last 3 hours": 3, "Last 6 hours": 6, "Last 12 hours": 12, "Last 24 hours": 24}
+        sel_hours = hours_map[win_choice]
 
-    st.markdown(
-        f'<div class="hc-section-subtitle">Daily overview since 12:00 AM AEST today ({now_aest.strftime("%A, %-d %B %Y")}).</div>',
-        unsafe_allow_html=True,
-    )
+        if not df_all.empty:
+            anchor_end = df_all["aest_dt"].max()
+            window_df = df_all[df_all["aest_dt"] >= (anchor_end - timedelta(hours=sel_hours))].copy()
+        else:
+            window_df = df_all
 
-    if today_df.empty:
-        st.info("No sensor readings have been recorded since midnight AEST today yet.")
-    else:
-        g_today = today_df["glucose_mmol"]
-        n_today = int(len(g_today))
-        t_in = float(((g_today >= target_low) & (g_today <= target_high)).mean() * 100.0)
-        t_below = float((g_today < target_low).mean() * 100.0)
-        t_above = float((g_today > target_high).mean() * 100.0)
+        active_tenant_id = local_scope.get("active_tenant") or local_scope.get("tenant_id")
+        if not window_df.empty:
+            _win_start = anchor_end - timedelta(hours=sel_hours)
+            _logged_ins_events = _fetch_logged_insulin_events(
+                start_aest=_win_start,
+                end_aest=anchor_end,
+                tenant_id=active_tenant_id,
+            )
+        else:
+            _logged_ins_events = []
 
-        idx_max = g_today.idxmax()
-        idx_min = g_today.idxmin()
-        hi_val = float(today_df.loc[idx_max, "glucose_mmol"])
-        hi_time = today_df.loc[idx_max, "aest_dt"].strftime("%-I:%M %p")
-        lo_val = float(today_df.loc[idx_min, "glucose_mmol"])
-        lo_time = today_df.loc[idx_min, "aest_dt"].strftime("%-I:%M %p")
+        _c1_fp = f"{len(window_df)}|{window_df['glucose_mmol'].iloc[-1] if not window_df.empty else 0}|{interp.forecast_30m_p50}|{len(_logged_ins_events)}|{target_low}|{target_high}"
+        fig = _cached_c1_trajectory_fig(
+            _c1_fp,
+            window_df,
+            interp,
+            gnn_pred,
+            target_low,
+            target_high,
+            _logged_ins_events,
+        )
+        st.plotly_chart(fig, width="stretch")
 
-        comp_pct, comp_note = _estimate_sensor_completeness_pct(today_df, elapsed_today_min)
+        with st.expander("📖 How to read the lines and shaded areas on this graph", expanded=False):
+            st.markdown(
+                "- **🔵 BLUE (Actual sensor readings):** Direct glucose measurements recorded by your CGM sensor.\n"
+                "- **🟢 GREEN (Smoothed glucose trend):** Gently filtered trend line that reduces brief minute-to-minute sensor jitter.\n"
+                "- **🟣 PURPLE DOTTED (Predicted glucose trajectory):** The digital-twin model's estimated path over the next 15 to 60 minutes (an estimate, never an actual sensor measurement).\n"
+                "- **🟪 SHADED PURPLE AREA (Model prediction uncertainty):** The likely range around the model's short-term estimate — wider shading means lower certainty.\n"
+                f"- **🟩 GREEN BAND ({target_low:.1f}–{target_high:.1f} mmol/L):** Your configured target glucose range.\n"
+                "- **🔶 AMBER ▼ / 🔷 CYAN ◆ / 🌸 PINK ■ (Logged insulin doses):** Marks each time you logged **NovoRapid** (`NR`), **Toujeo**, or **Levemir** inside the selected time window (hover over any marker to see exact time, units, and notes)."
+            )
 
-        if n_today >= 4:
-            first_med = float(g_today.iloc[: max(1, n_today // 3)].median())
-            last_med = float(g_today.iloc[-max(1, n_today // 3) :].median())
-            diff_today = last_med - first_med
-            if diff_today > 1.2:
-                overall_trend_today = "Trending higher than earlier today"
-            elif diff_today < -1.2:
-                overall_trend_today = "Trending lower than earlier today"
+        # 6. YOUR GLUCOSE TODAY (Midnight AEST -> Now)
+        st.markdown('<div class="hc-section-heading">Your Glucose Today</div>', unsafe_allow_html=True)
+        midnight_today = now_aest.replace(hour=0, minute=0, second=0, microsecond=0)
+        elapsed_today_min = max(1.0, (now_aest - midnight_today).total_seconds() / 60.0)
+        today_df = df_all[df_all["aest_dt"] >= midnight_today].copy() if not df_all.empty else pd.DataFrame()
+
+        st.markdown(
+            f'<div class="hc-section-subtitle">Daily overview since 12:00 AM AEST today ({now_aest.strftime("%A, %-d %B %Y")}).</div>',
+            unsafe_allow_html=True,
+        )
+
+        if today_df.empty:
+            st.info("No sensor readings have been recorded since midnight AEST today yet.")
+        else:
+            g_today = today_df["glucose_mmol"]
+            n_today = int(len(g_today))
+            t_in = float(((g_today >= target_low) & (g_today <= target_high)).mean() * 100.0)
+            t_below = float((g_today < target_low).mean() * 100.0)
+            t_above = float((g_today > target_high).mean() * 100.0)
+
+            idx_max = g_today.idxmax()
+            idx_min = g_today.idxmin()
+            hi_val = float(today_df.loc[idx_max, "glucose_mmol"])
+            hi_time = today_df.loc[idx_max, "aest_dt"].strftime("%-I:%M %p")
+            lo_val = float(today_df.loc[idx_min, "glucose_mmol"])
+            lo_time = today_df.loc[idx_min, "aest_dt"].strftime("%-I:%M %p")
+
+            comp_pct, comp_note = _estimate_sensor_completeness_pct(today_df, elapsed_today_min)
+
+            if n_today >= 4:
+                first_med = float(g_today.iloc[: max(1, n_today // 3)].median())
+                last_med = float(g_today.iloc[-max(1, n_today // 3) :].median())
+                diff_today = last_med - first_med
+                if diff_today > 1.2:
+                    overall_trend_today = "Trending higher than earlier today"
+                elif diff_today < -1.2:
+                    overall_trend_today = "Trending lower than earlier today"
+                else:
+                    overall_trend_today = "Fairly balanced overall compared with earlier today"
             else:
-                overall_trend_today = "Fairly balanced overall compared with earlier today"
-        else:
-            overall_trend_today = "Too few readings today to summarize an overall daily trend"
+                overall_trend_today = "Too few readings today to summarize an overall daily trend"
 
-        td1, td2, td3, td4 = st.columns(4)
-        with td1:
-            st.markdown(
-                f"""
-                <div class="hc-stat-card">
-                    <div class="hc-stat-label">Time Within Target Today</div>
-                    <div class="hc-stat-val">{t_in:.0f}%</div>
-                    <div class="hc-stat-sub">Below target: {t_below:.0f}% · Above target: {t_above:.0f}%</div>
-                </div>
-                """,
-                unsafe_allow_html=True,
+            _today_resampled = (
+                today_df.set_index("aest_dt")["glucose_mmol"].resample("15min").median().dropna().tolist()
+                if len(today_df) >= 4 else today_df["glucose_mmol"].tolist()
             )
-        with td2:
-            st.markdown(
-                f"""
-                <div class="hc-stat-card">
-                    <div class="hc-stat-label">Highest & Lowest Today</div>
-                    <div class="hc-stat-val">{hi_val:.1f} / {lo_val:.1f}</div>
-                    <div class="hc-stat-sub">High at {hi_time} · Low at {lo_time} (mmol/L)</div>
-                </div>
-                """,
-                unsafe_allow_html=True,
+            _today_svg = _render_inline_svg_sparkline(
+                _today_resampled,
+                color="#3fb950",
+                height=34,
+                ref_bands=(target_low, target_high),
+                footer_left="12 AM",
+                footer_right="Now",
             )
-        with td3:
-            st.markdown(
-                f"""
-                <div class="hc-stat-card">
-                    <div class="hc-stat-label">Overall Trend Today</div>
-                    <div class="hc-stat-val" style="font-size:1.15rem; padding-top:4px;">{overall_trend_today}</div>
-                    <div class="hc-stat-sub">Typical reading today: {float(g_today.median()):.1f} mmol/L</div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-        with td4:
-            st.markdown(
-                f"""
-                <div class="hc-stat-card">
-                    <div class="hc-stat-label">Sensor Data Completeness</div>
-                    <div class="hc-stat-val">{comp_pct:.0f}%</div>
-                    <div class="hc-stat-sub">{n_today} readings today · {comp_note}</div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
+            td1, td2, td3, td4 = st.columns(4)
+            with td1:
+                st.markdown(
+                    f"""
+                    <div class="hc-stat-card">
+                        <div class="hc-stat-label">Time Within Target Today</div>
+                        <div class="hc-stat-val">{t_in:.0f}%</div>
+                        {_today_svg}
+                        <div class="hc-stat-sub">Below target: {t_below:.0f}% · Above target: {t_above:.0f}%</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+            with td2:
+                st.markdown(
+                    f"""
+                    <div class="hc-stat-card">
+                        <div class="hc-stat-label">Highest & Lowest Today</div>
+                        <div class="hc-stat-val">{hi_val:.1f} / {lo_val:.1f}</div>
+                        <div class="hc-stat-sub">High at {hi_time} · Low at {lo_time} (mmol/L)</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+            with td3:
+                st.markdown(
+                    f"""
+                    <div class="hc-stat-card">
+                        <div class="hc-stat-label">Overall Trend Today</div>
+                        <div class="hc-stat-val" style="font-size:1.15rem; padding-top:4px;">{overall_trend_today}</div>
+                        <div class="hc-stat-sub">Typical reading today: {float(g_today.median()):.1f} mmol/L</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+            with td4:
+                st.markdown(
+                    f"""
+                    <div class="hc-stat-card">
+                        <div class="hc-stat-label">Sensor Data Completeness</div>
+                        <div class="hc-stat-val">{comp_pct:.0f}%</div>
+                        <div class="hc-stat-sub">{n_today} readings today · {comp_note}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
 
-        # Simple visual horizontal range bar for Today
-        bar_fig = go.Figure()
-        bar_fig.add_trace(
-            go.Bar(
-                y=["Today"],
-                x=[t_below],
-                name=f"Below Range (<{target_low:.1f}): {t_below:.1f}%",
-                orientation="h",
-                marker_color="#f85149",
+            # Simple visual horizontal range bar for Today
+            bar_fig = go.Figure()
+            bar_fig.add_trace(
+                go.Bar(
+                    y=["Today"],
+                    x=[t_below],
+                    name=f"Below Range (<{target_low:.1f}): {t_below:.1f}%",
+                    orientation="h",
+                    marker_color="#f85149",
+                )
             )
-        )
-        bar_fig.add_trace(
-            go.Bar(
-                y=["Today"],
-                x=[t_in],
-                name=f"Within Target ({target_low:.1f}–{target_high:.1f}): {t_in:.1f}%",
-                orientation="h",
-                marker_color="#2ea043",
+            bar_fig.add_trace(
+                go.Bar(
+                    y=["Today"],
+                    x=[t_in],
+                    name=f"Within Target ({target_low:.1f}–{target_high:.1f}): {t_in:.1f}%",
+                    orientation="h",
+                    marker_color="#2ea043",
+                )
             )
-        )
-        bar_fig.add_trace(
-            go.Bar(
-                y=["Today"],
-                x=[t_above],
-                name=f"Above Range (>{target_high:.1f}): {t_above:.1f}%",
-                orientation="h",
-                marker_color="#e3b341",
+            bar_fig.add_trace(
+                go.Bar(
+                    y=["Today"],
+                    x=[t_above],
+                    name=f"Above Range (>{target_high:.1f}): {t_above:.1f}%",
+                    orientation="h",
+                    marker_color="#e3b341",
+                )
             )
-        )
-        bar_fig.update_layout(
-            barmode="stack",
-            template="plotly_dark",
-            paper_bgcolor="#0d1117",
-            plot_bgcolor="#0d1117",
-            height=95,
-            margin=dict(l=10, r=10, t=6, b=28),
-            xaxis=dict(range=[0, 100], ticksuffix="%", showgrid=False, tickfont=dict(size=12)),
-            yaxis=dict(showticklabels=False),
-            legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0.0, font=dict(size=12.5)),
-        )
-        st.plotly_chart(bar_fig, use_container_width=True)
+            bar_fig.update_layout(
+                barmode="stack",
+                template="none",
+                paper_bgcolor="#0d1117",
+                plot_bgcolor="#0d1117",
+                height=95,
+                margin=dict(l=10, r=10, t=6, b=28),
+                xaxis=dict(range=[0, 100], ticksuffix="%", showgrid=False, tickfont=dict(size=12)),
+                yaxis=dict(showticklabels=False),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0.0, font=dict(size=12.5)),
+            )
+            st.plotly_chart(bar_fig, width="stretch")
 
-    # 7. SIMPLIFIED INSULIN & CARBOHYDRATE ACTIVITY OVERVIEW
-    st.markdown('<div class="hc-section-heading">Insulin & Carbohydrate Activity Overview</div>', unsafe_allow_html=True)
-    st.markdown(
-        '<div class="hc-section-subtitle">'
-        "Estimates derived from your manually logged doses/meals and configured background schedule. "
-        "These are model estimates, not independently verified measurements of insulin inside your body."
-        "</div>",
-        unsafe_allow_html=True,
-    )
-
-    from app.dashboard.shared_interpretation import resolve_authoritative_meal_and_insulin_pk
-    _auth_pk = resolve_authoritative_meal_and_insulin_pk(local_scope=local_scope)
-    novo_u = float(_auth_pk["novo_iob_u"])
-    carb_gm = float(_auth_pk["carb_rate_g_min"])
-    rem_carbs_g = float(_auth_pk["remaining_carbs_g"])
-    today_carbs_g = float(_auth_pk["today_carbs_g"])
-    today_meals_n = int(_auth_pk["today_meal_count"])
-    toujeo_r = float(local_scope.get("toujeo_r") or local_scope.get("toujeo_rate") or 0.48)
-    levemir_r = float(local_scope.get("levemir_r") or local_scope.get("levemir_rate") or 0.05)
-    total_bg_insulin = round(toujeo_r, 2) + round(levemir_r, 2)
-
-    ic1, ic2, ic3 = st.columns(3)
-    with ic1:
+        # 7. SIMPLIFIED INSULIN & CARBOHYDRATE ACTIVITY OVERVIEW
+        st.markdown('<div class="hc-section-heading">Insulin & Carbohydrate Activity Overview</div>', unsafe_allow_html=True)
         st.markdown(
-            f"""
-            <div class="hc-stat-card">
-                <div class="hc-stat-label">Active rapid-acting insulin <span title="Model estimate from recorded bolus logs">ⓘ</span></div>
-                <div class="hc-stat-val">{novo_u:.2f} units</div>
-                <div class="hc-stat-sub"><strong>Source:</strong> Model estimate from recorded NovoRapid logs</div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    with ic2:
-        st.markdown(
-            f"""
-            <div class="hc-stat-card">
-                <div class="hc-stat-label">Background insulin delivery <span title="Configured nightly schedule & recorded long-acting logs">ⓘ</span></div>
-                <div class="hc-stat-val">{total_bg_insulin:.2f} units/hr</div>
-                <div class="hc-stat-sub"><strong>Source:</strong> Configured 8:15 PM schedule (Toujeo {toujeo_r:.2f} + Levemir {levemir_r:.2f} U/hr)</div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    with ic3:
-        if carb_gm >= 0.01 or rem_carbs_g >= 1.0:
-            carb_desc = f"~{rem_carbs_g:.0f} g still digesting · Today's logged total: {today_carbs_g:.0f} g ({today_meals_n} meal{'s' if today_meals_n != 1 else ''})"
-        elif today_meals_n > 0:
-            carb_desc = f"Earlier meals absorbed · Today's logged total: {today_carbs_g:.0f} g ({today_meals_n} meal{'s' if today_meals_n != 1 else ''})"
-        else:
-            carb_desc = "No logged meals recorded since midnight AEST"
-        st.markdown(
-            f"""
-            <div class="hc-stat-card">
-                <div class="hc-stat-label">Estimated carbohydrate absorption <span title="Model estimate from logged meals">ⓘ</span></div>
-                <div class="hc-stat-val">{carb_gm:.2f} g/min</div>
-                <div class="hc-stat-sub"><strong>Source:</strong> {carb_desc}</div>
-            </div>
-            """,
+            '<div class="hc-section-subtitle">'
+            "Estimates derived from your manually logged doses/meals and configured background schedule. "
+            "These are model estimates, not independently verified measurements of insulin inside your body."
+            "</div>",
             unsafe_allow_html=True,
         )
 
-    with st.expander("ℹ️ What do these insulin and carbohydrate estimates mean?", expanded=False):
-        st.markdown(
-            "- **Active rapid-acting insulin:** An estimate of how much previously logged rapid-acting meal/bolus insulin (NovoRapid) may still be active over time. If a dose was not logged in the console, it will not appear here.\n"
-            "- **Background insulin delivery:** The estimated hourly release rate from your configured long-acting insulin schedule (14 U Toujeo + 3 U Levemir at 8:15 PM AEST) or recorded doses.\n"
-            "- **Estimated carbohydrate absorption:** An estimate of how quickly carbohydrates from logged meals are entering your bloodstream."
+        from app.dashboard.shared_interpretation import resolve_authoritative_meal_and_insulin_pk
+        _auth_pk = resolve_authoritative_meal_and_insulin_pk(local_scope=local_scope)
+        novo_u = float(_auth_pk["novo_iob_u"])
+        carb_gm = float(_auth_pk["carb_rate_g_min"])
+        rem_carbs_g = float(_auth_pk["remaining_carbs_g"])
+        today_carbs_g = float(_auth_pk["today_carbs_g"])
+        today_meals_n = int(_auth_pk["today_meal_count"])
+        toujeo_r = float(local_scope.get("toujeo_r") or local_scope.get("toujeo_rate") or 0.48)
+        levemir_r = float(local_scope.get("levemir_r") or local_scope.get("levemir_rate") or 0.05)
+        total_bg_insulin = round(toujeo_r, 2) + round(levemir_r, 2)
+
+        _pk_spark = _compute_pk_sparkline_series(
+            now_utc=datetime.now(timezone.utc),
+            tenant_id=active_tenant_id,
+            fallback_novo=novo_u,
+            fallback_carb=carb_gm,
+            fallback_bg=total_bg_insulin,
+        )
+        _pk_now_i = _pk_spark["now_idx"]
+        # Anchor the exact "Now" point to authoritative values so visual dot matches card headline
+        _pk_spark["novo"][_pk_now_i] = novo_u
+        _pk_spark["carb"][_pk_now_i] = carb_gm
+        _pk_spark["basal"][_pk_now_i] = total_bg_insulin
+
+        _novo_svg = _render_inline_svg_sparkline(
+            _pk_spark["novo"],
+            color="#58a6ff",
+            now_idx=_pk_now_i,
+            footer_left="-4h",
+            footer_right=f"Now • +1h est: {_pk_spark['novo_plus1h']:.2f} U (+2h →)",
+        )
+        _basal_svg = _render_inline_svg_sparkline(
+            _pk_spark["basal"],
+            color="#a371f7",
+            now_idx=_pk_now_i,
+            footer_left="-4h",
+            footer_right="Now • +2h schedule →",
+        )
+        _carb_svg = _render_inline_svg_sparkline(
+            _pk_spark["carb"],
+            color="#f0883e",
+            now_idx=_pk_now_i,
+            footer_left="-4h",
+            footer_right=f"Now • +1h est: {_pk_spark['carb_plus1h']:.2f} g/m (+2h →)",
         )
 
-    # 7B. SIMPLIFIED DIABETES PERFORMANCE SUMMARY (Selectable Reporting Period)
-    st.markdown('<div class="hc-section-heading">Glucose Performance Summary</div>', unsafe_allow_html=True)
-    period_choice = st.selectbox(
-        "Select reporting period:",
-        options=["Last 6 hours", "Last 24 hours", "All available history"],
-        index=1,
-        key="hc_perf_period",
-    )
+        ic1, ic2, ic3 = st.columns(3)
+        with ic1:
+            st.markdown(
+                f"""
+                <div class="hc-stat-card">
+                    <div class="hc-stat-label">Active rapid-acting insulin <span title="Model estimate from recorded bolus logs">ⓘ</span></div>
+                    <div class="hc-stat-val">{novo_u:.2f} units</div>
+                    {_novo_svg}
+                    <div class="hc-stat-sub"><strong>Source:</strong> Model estimate from recorded NovoRapid logs</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        with ic2:
+            st.markdown(
+                f"""
+                <div class="hc-stat-card">
+                    <div class="hc-stat-label">Background insulin delivery <span title="Configured nightly schedule & recorded long-acting logs">ⓘ</span></div>
+                    <div class="hc-stat-val">{total_bg_insulin:.2f} units/hr</div>
+                    {_basal_svg}
+                    <div class="hc-stat-sub"><strong>Source:</strong> Configured 8:15 PM schedule (Toujeo {toujeo_r:.2f} + Levemir {levemir_r:.2f} U/hr)</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        with ic3:
+            if carb_gm >= 0.01 or rem_carbs_g >= 1.0:
+                carb_desc = f"~{rem_carbs_g:.0f} g still digesting · Today's logged total: {today_carbs_g:.0f} g ({today_meals_n} meal{'s' if today_meals_n != 1 else ''})"
+            elif today_meals_n > 0:
+                carb_desc = f"Earlier meals absorbed · Today's logged total: {today_carbs_g:.0f} g ({today_meals_n} meal{'s' if today_meals_n != 1 else ''})"
+            else:
+                carb_desc = "No logged meals recorded since midnight AEST"
+            st.markdown(
+                f"""
+                <div class="hc-stat-card">
+                    <div class="hc-stat-label">Estimated carbohydrate absorption <span title="Model estimate from logged meals">ⓘ</span></div>
+                    <div class="hc-stat-val">{carb_gm:.2f} g/min</div>
+                    {_carb_svg}
+                    <div class="hc-stat-sub"><strong>Source:</strong> {carb_desc}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
 
-    if df_all.empty:
-        st.info("No historical glucose data is available yet to compute summary statistics.")
-    else:
-        latest_anchor = df_all["aest_dt"].max()
-        if period_choice == "Last 6 hours":
-            perf_df = df_all[df_all["aest_dt"] >= (latest_anchor - timedelta(hours=6))]
-            expected_span_h = 6.0
-        elif period_choice == "Last 24 hours":
-            perf_df = df_all[df_all["aest_dt"] >= (latest_anchor - timedelta(hours=24))]
-            expected_span_h = 24.0
+        with st.expander("ℹ️ What do these insulin and carbohydrate estimates mean?", expanded=False):
+            st.markdown(
+                "- **Active rapid-acting insulin:** An estimate of how much previously logged rapid-acting meal/bolus insulin (NovoRapid) may still be active over time. If a dose was not logged in the console, it will not appear here.\n"
+                "- **Background insulin delivery:** The estimated hourly release rate from your configured long-acting insulin schedule (14 U Toujeo + 3 U Levemir at 8:15 PM AEST) or recorded doses.\n"
+                "- **Estimated carbohydrate absorption:** An estimate of how quickly carbohydrates from logged meals are entering your bloodstream."
+            )
+
+        # 7B. SIMPLIFIED DIABETES PERFORMANCE SUMMARY (Selectable Reporting Period)
+        st.markdown('<div class="hc-section-heading">Glucose Performance Summary</div>', unsafe_allow_html=True)
+        period_choice = st.selectbox(
+            "Select reporting period:",
+            options=["Last 6 hours", "Last 24 hours", "All available history"],
+            index=1,
+            key="hc_perf_period",
+        )
+
+        if df_all.empty:
+            st.info("No historical glucose data is available yet to compute summary statistics.")
         else:
-            perf_df = df_all
-            span_sec = max(60.0, (df_all["aest_dt"].max() - df_all["aest_dt"].min()).total_seconds())
-            expected_span_h = span_sec / 3600.0
+            latest_anchor = df_all["aest_dt"].max()
+            if period_choice == "Last 6 hours":
+                perf_df = df_all[df_all["aest_dt"] >= (latest_anchor - timedelta(hours=6))]
+                expected_span_h = 6.0
+            elif period_choice == "Last 24 hours":
+                perf_df = df_all[df_all["aest_dt"] >= (latest_anchor - timedelta(hours=24))]
+                expected_span_h = 24.0
+            else:
+                perf_df = df_all
+                span_sec = max(60.0, (df_all["aest_dt"].max() - df_all["aest_dt"].min()).total_seconds())
+                expected_span_h = span_sec / 3600.0
 
-        actual_span_h = (
-            max(0.1, (perf_df["aest_dt"].max() - perf_df["aest_dt"].min()).total_seconds() / 3600.0)
-            if len(perf_df) >= 2
-            else 0.1
-        )
-        g_p = perf_df["glucose_mmol"]
-        n_p = int(len(g_p))
-        p_tir = float(((g_p >= target_low) & (g_p <= target_high)).mean() * 100.0) if n_p else 0.0
-        p_tbr = float((g_p < target_low).mean() * 100.0) if n_p else 0.0
-        p_tar = float((g_p > target_high).mean() * 100.0) if n_p else 0.0
-        p_med = float(g_p.median()) if n_p else 0.0
-        p_mean = float(g_p.mean()) if n_p else 0.0
-        p_cv = float((g_p.std(ddof=0) / p_mean) * 100.0) if (n_p > 1 and p_mean > 0) else 0.0
+            actual_span_h = (
+                max(0.1, (perf_df["aest_dt"].max() - perf_df["aest_dt"].min()).total_seconds() / 3600.0)
+                if len(perf_df) >= 2
+                else 0.1
+            )
+            g_p = perf_df["glucose_mmol"]
+            n_p = int(len(g_p))
+            p_tir = float(((g_p >= target_low) & (g_p <= target_high)).mean() * 100.0) if n_p else 0.0
+            p_tbr = float((g_p < target_low).mean() * 100.0) if n_p else 0.0
+            p_tar = float((g_p > target_high).mean() * 100.0) if n_p else 0.0
+            p_med = float(g_p.median()) if n_p else 0.0
+            p_mean = float(g_p.mean()) if n_p else 0.0
+            p_cv = float((g_p.std(ddof=0) / p_mean) * 100.0) if (n_p > 1 and p_mean > 0) else 0.0
 
-        if actual_span_h < expected_span_h * 0.80:
+            if actual_span_h < expected_span_h * 0.80:
+                st.caption(
+                    f"ℹ️ **Partial period notice:** Only **{actual_span_h:.1f} hours** ({n_p} readings) of recorded sensor data "
+                    f"are available inside the selected **{period_choice.lower()}** window."
+                )
+            else:
+                st.caption(f"Based on **{n_p} recorded readings** spanning **{actual_span_h:.1f} hours**.")
+
+            _sp = _compute_perf_subwindow_sparklines(
+                df_all=df_all,
+                perf_df=perf_df,
+                period_choice=period_choice,
+                latest_anchor=latest_anchor,
+                target_low=target_low,
+                target_high=target_high,
+            )
+            _sfx = f" {_sp['delta_suffix']}" if _sp["delta_suffix"] else ""
+
+            pc1, pc2, pc3, pc4, pc5 = st.columns(5)
+            with pc1:
+                st.metric(
+                    "Time in Range",
+                    f"{p_tir:.1f}%",
+                    delta=(f"{_sp['d_tir']:+.1f}%{_sfx}" if _sp["d_tir"] is not None else None),
+                    delta_color="normal",
+                    chart_data=(_sp["tir_chart"] if len(_sp["tir_chart"]) >= 2 else None),
+                    chart_type="area",
+                    border=True,
+                    help=f"Time in Range (TIR) — percentage of readings within {target_low:.1f}–{target_high:.1f} mmol/L, with sub-period trend sparkline.",
+                )
+            with pc2:
+                st.metric(
+                    "Time Below Range",
+                    f"{p_tbr:.1f}%",
+                    delta=(f"{_sp['d_tbr']:+.1f}%{_sfx}" if _sp["d_tbr"] is not None else None),
+                    delta_color="inverse",
+                    chart_data=(_sp["tbr_chart"] if len(_sp["tbr_chart"]) >= 2 else None),
+                    chart_type="bar",
+                    border=True,
+                    help=f"Time Below Range (TBR) — percentage of readings below {target_low:.1f} mmol/L (lower is green).",
+                )
+            with pc3:
+                st.metric(
+                    "Time Above Range",
+                    f"{p_tar:.1f}%",
+                    delta=(f"{_sp['d_tar']:+.1f}%{_sfx}" if _sp["d_tar"] is not None else None),
+                    delta_color="inverse",
+                    chart_data=(_sp["tar_chart"] if len(_sp["tar_chart"]) >= 2 else None),
+                    chart_type="line",
+                    border=True,
+                    help=f"Time Above Range (TAR) — percentage of readings above {target_high:.1f} mmol/L (lower is green).",
+                )
+            with pc4:
+                st.metric(
+                    "Typical Glucose",
+                    f"{p_med:.1f} mmol/L",
+                    delta=(f"{_sp['d_med']:+.1f} mmol/L{_sfx}" if _sp["d_med"] is not None else None),
+                    delta_color="off",
+                    chart_data=(_sp["med_chart"] if len(_sp["med_chart"]) >= 2 else None),
+                    chart_type="line",
+                    border=True,
+                    help=f"Median glucose ({p_med:.1f} mmol/L) across sub-windows. Mean glucose was {p_mean:.1f} mmol/L.",
+                )
+            with pc5:
+                fluct_word = "Moderate fluctuation" if p_cv <= 36.0 else "Higher fluctuation"
+                st.metric(
+                    "Glucose Variability",
+                    f"{p_cv:.1f}%",
+                    delta=(f"{_sp['d_cv']:+.1f}%{_sfx}" if _sp["d_cv"] is not None else None),
+                    delta_color="inverse",
+                    chart_data=(_sp["cv_chart"] if len(_sp["cv_chart"]) >= 2 else None),
+                    chart_type="line",
+                    border=True,
+                    help=f"Coefficient of Variation (CV%) across sub-windows ({fluct_word}; reference benchmark ≤36%).",
+                )
+
+        # --- NEW SECTION 7C IN app/dashboard/human_console.py: LIVE FORECAST AUDIT & THERMAL CONTEXT ---
+        try:
+            from app.database.sqlite import SessionLocal as _AuditSession
+            from app.ml.forecast_audit import fetch_brisbane_thermal_context, get_forecast_audit_summary
+
+            _therm = gnn_pred.get("ambient_thermal") or fetch_brisbane_thermal_context()
+            with _AuditSession() as _adb:
+                _f_audit = get_forecast_audit_summary(_adb, tenant_id=active_tenant_id or "DEMO-ORG", days=14)
+        except Exception:
+            _therm, _f_audit = {}, {}
+
+        with st.expander("🎯 Live STGNN Forecast Accuracy Ledger & Brisbane Thermal Perfusion (NODE-12)", expanded=False):
+            fa1, fa2, fa3, fa4 = st.columns(4)
+            for col_obj, h_m in zip((fa1, fa2, fa3), (15, 30, 60)):
+                h_stat = _f_audit.get(h_m)
+                with col_obj:
+                    if h_stat and h_stat["n"] > 0:
+                        st.metric(
+                            f"+{h_m}m Out-of-Sample MAE",
+                            f"{h_stat['mae_mmol']:.2f} mmol/L",
+                            delta=f"80% Band Cov: {h_stat['cov80_pct']:.0f}% (n={h_stat['n']})",
+                            delta_color="off",
+                            border=True,
+                        )
+                    else:
+                        st.metric(
+                            f"+{h_m}m Out-of-Sample MAE",
+                            "Accumulating...",
+                            delta="Awaiting matured horizon",
+                            delta_color="off",
+                            border=True,
+                        )
+            with fa4:
+                t_app = _therm.get("apparent_temp_c", 24.0)
+                vaso = _therm.get("vasodilation_factor", 1.0)
+                st.metric(
+                    "Brisbane Thermal Load",
+                    f"{t_app:.1f} °C feels-like",
+                    delta=f"PK Perfusion ×{vaso:.2f}",
+                    delta_color="off",
+                    border=True,
+                    help="Keyless BOM ACCESS-G weather context: warm apparent temperatures gently increase modelled subcutaneous NovoRapid absorption speed.",
+                )
+
+        # 8. ADVANCED INTELLIGENCE & SENSOR DIAGNOSTICS (Collapsed by default)
+        st.markdown("")
+        with st.expander("🔬 Advanced Intelligence & Sensor Diagnostics", expanded=False):
             st.caption(
-                f"ℹ️ **Partial period notice:** Only **{actual_span_h:.1f} hours** ({n_p} readings) of recorded sensor data "
-                f"are available inside the selected **{period_choice.lower()}** window."
+                "Engineering, physics-informed pharmacokinetic, and Sequence-STGNN diagnostics preserved for technical review."
             )
-        else:
-            st.caption(f"Based on **{n_p} recorded readings** spanning **{actual_span_h:.1f} hours**.")
-
-        pc1, pc2, pc3, pc4, pc5 = st.columns(5)
-        with pc1:
-            st.metric(
-                "Time in Range",
-                f"{p_tir:.1f}%",
-                help=f"Time in Range (TIR) — the percentage of recorded readings within your {target_low:.1f}–{target_high:.1f} mmol/L target range.",
-            )
-        with pc2:
-            st.metric(
-                "Time Below Range",
-                f"{p_tbr:.1f}%",
-                help=f"Time Below Range (TBR) — the percentage of recorded readings below {target_low:.1f} mmol/L.",
-            )
-        with pc3:
-            st.metric(
-                "Time Above Range",
-                f"{p_tar:.1f}%",
-                help=f"Time Above Range (TAR) — the percentage of recorded readings above {target_high:.1f} mmol/L.",
-            )
-        with pc4:
-            st.metric(
-                "Typical Glucose",
-                f"{p_med:.1f} mmol/L",
-                help=f"Median glucose ({p_med:.1f} mmol/L) — your typical midpoint reading over this period. Average (mean) glucose was {p_mean:.1f} mmol/L.",
-            )
-        with pc5:
-            fluct_word = "Moderate fluctuation" if p_cv <= 36.0 else "Higher fluctuation"
-            st.metric(
-                "Glucose Variability",
-                f"{p_cv:.1f}%",
-                help=f"Coefficient of Variation (CV%) — how much your glucose readings fluctuate ({fluct_word}; standard reference benchmark is 36% or under).",
+            wear_days = wear_h / 24.0
+            sensor_serial = latest_dict.get("sensor_serial") or "SENSOR"
+            st.progress(
+                min(1.0, max(0.0, wear_h / 360.0)),
+                text=(
+                    f"FreeStyle Libre 2 Plus Wear: Day {wear_days:.1f} / 15 ({wear_h:.1f} / 360.0h · Serial {sensor_serial}) | "
+                    f"Model: {gnn_pred.get('model_version', 'PhysionSTGNN-v4.0-11Node-Physics-Calibrated')} {gnn_pred.get('sequence_shape', '[30, 11, 5]')}"
+                ),
             )
 
-    # 8. ADVANCED INTELLIGENCE & SENSOR DIAGNOSTICS (Collapsed by default)
-    st.markdown("")
-    with st.expander("🔬 Advanced Intelligence & Sensor Diagnostics", expanded=False):
-        st.caption(
-            "Engineering, physics-informed pharmacokinetic, and Sequence-STGNN diagnostics preserved for technical review."
-        )
-        wear_days = wear_h / 24.0
-        sensor_serial = latest_dict.get("sensor_serial") or "SENSOR"
-        st.progress(
-            min(1.0, max(0.0, wear_h / 360.0)),
-            text=(
-                f"FreeStyle Libre 2 Plus Wear: Day {wear_days:.1f} / 15 ({wear_h:.1f} / 360.0h · Serial {sensor_serial}) | "
-                f"Model: {gnn_pred.get('model_version', 'PhysionSTGNN-v3.0-8Node')} {gnn_pred.get('sequence_shape', '[30, 8, 5]')}"
-            ),
-        )
-
-        ad1, ad2, ad3 = st.columns(3)
-        pred_cls_tech = (
-            gnn_pred.get("predicted_class")
-            or gnn_pred.get("predicted_state")
-            or corr.get("classification")
-            or "UNKNOWN"
-        )
-        if gnn_pred.get("confidence_pct") is not None:
-            top_conf = float(gnn_pred["confidence_pct"])
-        else:
-            class_probs = gnn_pred.get("class_probabilities_pct") or gnn_pred.get("class_probabilities") or {}
-            raw_max = max(class_probs.values()) if isinstance(class_probs, dict) and class_probs else None
-            top_conf = (raw_max * 100.0 if raw_max <= 1.0 else raw_max) if raw_max is not None else None
-
-        with ad1:
-            st.markdown("**Sequence-STGNN & Kalman Filter**")
-            st.markdown(
-                f"- **STGNN State:** `{pred_cls_tech}`"
-                + (f" (`{top_conf:.1f}%` confidence)\n" if top_conf is not None else "\n")
-                + f"- **Correlator State:** `{corr.get('classification', 'N/A')}`\n"
-                + f"- **Kalman Filtered Glucose:** `{f'{kalman_val:.2f} mmol/L' if kalman_val is not None else 'N/A'}`\n"
-                + f"- **Kalman Rate of Change:** `{f'{roc_min:+.4f} mmol/L/min' if roc_min is not None else 'N/A'}`\n"
-                + f"- **Feature Grid:** `T=30 min × N=8 nodes × F=5 channels`"
+            ad1, ad2, ad3 = st.columns(3)
+            pred_cls_tech = (
+                gnn_pred.get("predicted_class")
+                or gnn_pred.get("predicted_state")
+                or corr.get("classification")
+                or "UNKNOWN"
             )
-        with ad2:
-            st.markdown("**Forecast Quantiles & PK Parameters**")
-            _adv_fmap = _resolve_forecasts_map(gnn_pred)
-            f15_t = _adv_fmap.get(15, (None, None, None))
-            f30_t = _adv_fmap.get(30, (None, None, None))
-            f60_t = _adv_fmap.get(60, (None, None, None))
+            if gnn_pred.get("confidence_pct") is not None:
+                top_conf = float(gnn_pred["confidence_pct"])
+            else:
+                class_probs = gnn_pred.get("class_probabilities_pct") or gnn_pred.get("class_probabilities") or {}
+                raw_max = max(class_probs.values()) if isinstance(class_probs, dict) and class_probs else None
+                top_conf = (raw_max * 100.0 if raw_max <= 1.0 else raw_max) if raw_max is not None else None
 
-            def _fmt_q(trip: Tuple[Optional[float], Optional[float], Optional[float]]) -> str:
-                if trip[1] is None:
-                    return "Unavailable"
-                lo = f"{trip[0]:.2f}" if trip[0] is not None else "—"
-                hi = f"{trip[2]:.2f}" if trip[2] is not None else "—"
-                return f"p50 `{trip[1]:.2f}` (p10 `{lo}` – p90 `{hi}`) mmol/L"
+            with ad1:
+                st.markdown("**Sequence-STGNN & Kalman Filter**")
+                st.markdown(
+                    f"- **STGNN State:** `{pred_cls_tech}`"
+                    + (f" (`{top_conf:.1f}%` confidence)\n" if top_conf is not None else "\n")
+                    + f"- **Correlator State:** `{corr.get('classification', 'N/A')}`\n"
+                    + f"- **Kalman Filtered Glucose:** `{f'{kalman_val:.2f} mmol/L' if kalman_val is not None else 'N/A'}`\n"
+                    + f"- **Kalman Rate of Change:** `{f'{roc_min:+.4f} mmol/L/min' if roc_min is not None else 'N/A'}`\n"
+                    + f"- **Feature Grid:** `T=30 min × N=11 nodes × F=5 channels`"
+                )
+            with ad2:
+                st.markdown("**Forecast Quantiles & PK Parameters**")
+                _adv_fmap = _resolve_forecasts_map(gnn_pred)
+                f15_t = _adv_fmap.get(15, (None, None, None))
+                f30_t = _adv_fmap.get(30, (None, None, None))
+                f60_t = _adv_fmap.get(60, (None, None, None))
 
-            st.markdown(
-                f"- **+15m Forecast:** {_fmt_q(f15_t)}\n"
-                f"- **+30m Forecast:** {_fmt_q(f30_t)}\n"
-                f"- **+60m Forecast:** {_fmt_q(f60_t)}\n"
-                f"- **NovoRapid Bolus IOB (`τ=55m`):** `{novo_u:.3f} U`\n"
-                f"- **Scheduled Basal PK:** Toujeo `{toujeo_r:.3f} U/hr` + Levemir `{levemir_r:.3f} U/hr`"
-            )
-        with ad3:
-            st.markdown("**Data Provenance & Pipeline Health**")
-            st.markdown(
-                f"- **NODE-01 (`CGM_ISF`):** `{data_origin}` (Freshness: `{interp.freshness_label}`)\n"
-                f"- **NODE-02 (`PLASMA_BG_DECONV`):** `SCHEDULED_PK` (~8m Fick vascular lag)\n"
-                f"- **NODE-03..06 (`CARB / 3-INSULIN`):** `SCHEDULED_PK` / Manual Event Logs\n"
-                f"- **NODE-07 (`FITBIT_VERSA_TWIN`):** `SIMULATED` (Digital-twin placeholder)\n"
-                f"- **Database Backend:** Neon Serverless PostgreSQL (`ap-southeast-2`) · `{len(df_all)}` loaded records"
-            )
+                def _fmt_q(trip: Tuple[Optional[float], Optional[float], Optional[float]]) -> str:
+                    if trip[1] is None:
+                        return "Unavailable"
+                    lo = f"{trip[0]:.2f}" if trip[0] is not None else "—"
+                    hi = f"{trip[2]:.2f}" if trip[2] is not None else "—"
+                    return f"p50 `{trip[1]:.2f}` (p10 `{lo}` – p90 `{hi}`) mmol/L"
 
-        with st.expander("📘 Plain-English glossary of technical diagnostics", expanded=False):
-            st.markdown(
-                "- **Sequence-STGNN:** Spatio-Temporal Graph Neural Network analyzing 30 minutes of interaction across 8 physiological compartments.\n"
-                "- **Kalman Filter & Rate of Change (RoC):** Mathematical smoothing filter estimating true interstitial glucose speed in `mmol/L/min` while filtering sensor jitter.\n"
-                "- **p10 / p50 / p90 Prediction Intervals:** `p50` is the midpoint trajectory estimate; `p10` and `p90` represent the lower (10th percentile) and upper (90th percentile) uncertainty bounds.\n"
-                "- **Fick Vascular Lag (`NODE-02 → NODE-01`):** Interstitial fluid inside the arm typically trails capillary blood glucose by roughly 5–10 minutes during rapid changes.\n"
-                "- **Data Provenance:** Identifies whether a compartment comes from a physical sensor (`PHYSICAL`), pharmacokinetic math (`SCHEDULED_PK`), or a research placeholder (`SIMULATED`)."
-            )
+                st.markdown(
+                    f"- **+15m Forecast:** {_fmt_q(f15_t)}\n"
+                    f"- **+30m Forecast:** {_fmt_q(f30_t)}\n"
+                    f"- **+60m Forecast:** {_fmt_q(f60_t)}\n"
+                    f"- **NovoRapid Bolus IOB (`τ=55m`):** `{novo_u:.3f} U`\n"
+                    f"- **Scheduled Basal PK:** Toujeo `{toujeo_r:.3f} U/hr` + Levemir `{levemir_r:.3f} U/hr`"
+                )
+            with ad3:
+                st.markdown("**Data Provenance & Pipeline Health**")
+                st.markdown(
+                    f"- **NODE-01 (`CGM_ISF`):** `{data_origin}` (Freshness: `{interp.freshness_label}`)\n"
+                    f"- **NODE-02 (`PLASMA_BG_DECONV`):** `SCHEDULED_PK` (~8m Fick vascular lag)\n"
+                    f"- **NODE-03..06 (`CARB / 3-INSULIN`):** `SCHEDULED_PK` / Manual Event Logs\n"
+                    f"- **NODE-07 (`FITBIT_VERSA_TWIN`):** `SIMULATED` (Digital-twin placeholder)\n" + f"- **NODE-08..11 (`CIRCADIAN / HEPATIC / QA / KINEMATICS`):** `SCHEDULED_PK` / `PHYSICAL` / `MODEL_ESTIMATE`\n"
+                    f"- **Database Backend:** Self-Hosted PostgreSQL 16 (TLS · Loopback) · `{len(df_all)}` loaded records"
+                )
+
+            with st.expander("📘 Plain-English glossary of technical diagnostics", expanded=False):
+                st.markdown(
+                    "- **Sequence-STGNN:** Spatio-Temporal Graph Neural Network analyzing 30 minutes of interaction across 11 physiological and kinematic compartments.\n"
+                    "- **Kalman Filter & Rate of Change (RoC):** Mathematical smoothing filter estimating true interstitial glucose speed in `mmol/L/min` while filtering sensor jitter.\n"
+                    "- **p10 / p50 / p90 Prediction Intervals:** `p50` is the midpoint trajectory estimate; `p10` and `p90` represent the lower (10th percentile) and upper (90th percentile) uncertainty bounds.\n"
+                    "- **Fick Vascular Lag (`NODE-02 → NODE-01`):** Interstitial fluid inside the arm typically trails capillary blood glucose by roughly 5–10 minutes during rapid changes.\n"
+                    "- **Data Provenance:** Identifies whether a compartment comes from a physical sensor (`PHYSICAL`), pharmacokinetic math (`SCHEDULED_PK`), or a research placeholder (`SIMULATED`)."
+                )

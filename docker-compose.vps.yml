@@ -1,17 +1,53 @@
+# docker-compose.vps.yml (Standalone Tailscale / Localhost Setup)
 services:
+  physion_db:
+    image: postgres:16-alpine
+    container_name: physion_db
+    restart: unless-stopped
+    command:
+      - postgres
+      - -c
+      - config_file=/etc/postgresql/postgresql.conf
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
+    env_file:
+      - ./docker/postgres/.pg_secrets.env
+    environment:
+      TZ: Australia/Brisbane
+    volumes:
+      - ./docker/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ./docker/postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+      - ./docker/postgres/tls:/etc/postgresql/tls:ro
+      - physion_pgdata:/var/lib/postgresql/data
+    networks:
+      - physion_internal
+    ports:
+      - "127.0.0.1:5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-physion_dba} -d ${POSTGRES_DB:-physion}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   physion_poller:
     build:
       context: .
       dockerfile: Dockerfile.vps
     container_name: physion_poller
     restart: unless-stopped
+    command: ["python", "scripts/run_librelinkup_poller.py", "--interval", "60"]
     env_file:
-      - .env
-    environment:
-      - TZ=Australia/Brisbane
+      - ./.env
+      - ./docker/postgres/.pg_secrets.env
     volumes:
       - ./data:/app/data
-    command: ["python", "scripts/run_librelinkup_poller.py", "--interval", "60"]
+      - ./docker/postgres/tls:/etc/postgresql/tls:ro
+    depends_on:
+      physion_db:
+        condition: service_healthy
+    networks:
+      - physion_internal
+      - physion_egress
 
   physion_dashboard:
     build:
@@ -19,20 +55,36 @@ services:
       dockerfile: Dockerfile.vps
     container_name: physion_dashboard
     restart: unless-stopped
-    depends_on:
-      - physion_poller
+    command:
+      - streamlit
+      - run
+      - app/dashboard/dashboard.py
+      - --server.port=8501
+      - --server.address=0.0.0.0
+      - --server.headless=true
+      - --browser.gatherUsageStats=false
     env_file:
-      - .env
-    environment:
-      - TZ=Australia/Brisbane
+      - ./.env
+      - ./docker/postgres/.pg_secrets.env
     volumes:
       - ./data:/app/data
+      - ./docker/postgres/tls:/etc/postgresql/tls:ro
+    depends_on:
+      physion_db:
+        condition: service_healthy
     ports:
       - "127.0.0.1:8502:8501"
-    command:
-      [
-        "streamlit", "run", "app/dashboard/dashboard.py",
-        "--server.port=8501",
-        "--server.address=0.0.0.0",
-        "--server.headless=true"
-      ]
+      - "100.71.41.33:8502:8501"
+    networks:
+      - physion_internal
+      - physion_egress
+
+networks:
+  physion_internal:
+    driver: bridge
+    internal: true
+  physion_egress:
+    driver: bridge
+
+volumes:
+  physion_pgdata:
