@@ -10,3 +10,15 @@ data/*.db-shm
 data/archives/
 !data/exports/
 !data/exports/physion_gnn_baseline.pth
+backups/
+docker/postgres/.pg_secrets.env
+.env.*
+
+# Audit hygiene & TLS exclusions
+*.bak
+*.bak_*
+data/exports/*.log
+data/exports/pre_audit_backup_*/
+data/exports/archived_*/
+data/exports/physion_gnn_prev.pth
+docker/postgres/tls/
