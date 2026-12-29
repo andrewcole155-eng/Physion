@@ -959,7 +959,7 @@ def _build_human_trajectory_figure(
         pts_t = [last_t]
         pts_p10, pts_p50, pts_p90 = [kal_anchor], [kal_anchor], [kal_anchor]
         for h_min in (15, 30, 60):
-            p10, p50, p90 = f_map_fig.get(h_min, (None, None, None))
+            p10, p50, p90 = _extract_quantile_triplet(f_map_fig.get(f"{h_min}m"))
             if p50 is not None:
                 pts_t.append(last_t + timedelta(minutes=h_min))
                 pts_p50.append(p50)
