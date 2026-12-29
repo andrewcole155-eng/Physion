@@ -1565,12 +1565,20 @@ def _cached_c1_polar_hr_df(start_iso: str, end_iso: str) -> pd.DataFrame:
 
 
 def _overlay_polar_hr_on_trajectory_fig(fig: go.Figure, hr_df: pd.DataFrame) -> go.Figure:
-    """Adds Polar Vantage M3 5-minute optical Heart Rate onto secondary right y-axis cleanly without mutating cached base figure."""
+    """Adds Polar Vantage M3 5-minute optical Heart Rate onto a cleanly scaled secondary right y-axis."""
     fig_out = go.Figure(fig)
     if hr_df is None or hr_df.empty:
         return fig_out
     x_hr = _c1_fast_aest_x(hr_df["aest_dt"])
     y_hr = hr_df["hr_bpm"].to_numpy(dtype=float)
+    valid = y_hr[np.isfinite(y_hr)]
+    if valid.size == 0:
+        return fig_out
+
+    hr_lo = max(30.0, float(np.floor((np.min(valid) - 10.0) / 10.0) * 10.0))
+    hr_hi = max(hr_lo + 40.0, float(np.ceil((np.max(valid) + 15.0) / 10.0) * 10.0))
+    dtick = 10.0 if (hr_hi - hr_lo) <= 70.0 else 20.0
+
     fig_out.add_trace(
         go.Scatter(
             x=x_hr,
@@ -1578,13 +1586,10 @@ def _overlay_polar_hr_on_trajectory_fig(fig: go.Figure, hr_df: pd.DataFrame) -> 
             yaxis="y2",
             mode="lines",
             name="⌚ Polar Optical HR (bpm)",
-            line=dict(color="rgba(255, 123, 114, 0.62)", width=1.8, dash="solid"),
-            fill="tozeroy",
-            fillcolor="rgba(255, 123, 114, 0.05)",
+            line=dict(color="rgba(255, 123, 114, 0.78)", width=2.0, shape="spline", smoothing=0.5),
             hovertemplate="<b>⌚ Polar Heart Rate</b><br>%{x|%I:%M %p}: <b>%{y:.0f} bpm</b><extra></extra>",
         )
     )
-    hr_max = max(145.0, float(np.nanmax(y_hr)) + 15.0)
     fig_out.update_layout(
         margin=dict(l=55, r=62, t=35, b=55),
         yaxis2=dict(
@@ -1592,8 +1597,10 @@ def _overlay_polar_hr_on_trajectory_fig(fig: go.Figure, hr_df: pd.DataFrame) -> 
             tickfont=dict(size=11.5, color="#ffa198"),
             overlaying="y",
             side="right",
-            range=[40.0, hr_max],
+            range=[hr_lo, hr_hi],
+            dtick=dtick,
             showgrid=False,
+            zeroline=False,
         ),
     )
     return fig_out
