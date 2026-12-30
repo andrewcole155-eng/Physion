@@ -638,16 +638,21 @@ def evaluate_human_glucose_status(
         act_why = "Rate of change cannot be confirmed from recent consecutive sensor points."
         act_exp = "Wait for a few additional sensor updates (or check directly if experiencing symptoms) so trend direction becomes clear."
         next_chk = "Check again in 10–15 minutes once consecutive readings arrive."
-    elif g <= (target_low_mmol + 0.7) and roc_v <= -ROC_SLOW_THRESHOLD:
+    elif (
+        (g <= (target_low_mmol + 0.7) and roc_v <= -ROC_SLOW_THRESHOLD)
+        or (g <= (target_low_mmol + 1.6) and roc_v <= -ROC_MODERATE_THRESHOLD)
+        or (not unexpected_forecast and f30_p10 is not None and f30_p10 < target_low_mmol and roc_v <= -ROC_SLOW_THRESHOLD and g <= (target_low_mmol + 2.0))
+    ):
         mean_title = "Approaching your lower target boundary"
-        mean_body = f"Your actual glucose is {g:.1f} mmol/L and {dir_label.lower()}, moving closer to your {target_low_mmol:.1f} mmol/L lower boundary."
+        mean_body = f"Your actual glucose is {g:.1f} mmol/L and {dir_label.lower()} ({roc_v*60:+.1f} mmol/L/hr), moving toward your {target_low_mmol:.1f} mmol/L lower boundary."
         act_code = "ATTENTION_REQUIRED"
         act_head = "Additional attention may be needed"
         act_icon = "⚠️"
-        act_cat = "Monitoring reminder"
-        act_why = f"Glucose ({g:.1f} mmol/L) is within 0.7 mmol/L of your lower boundary and trending downward ({roc_v*60:+.1f} mmol/L/hr)."
-        act_exp = "Pay attention to any early low-glucose symptoms and follow your personal diabetes management plan rather than waiting if you feel low."
-        next_chk = "Check your glucose again within 10–15 minutes."
+        act_cat = "Safety alert (approaching low)"
+        _p10_bit = f" (30-min lower band {f30_p10:.1f} mmol/L)" if (f30_p10 is not None and f30_p10 < target_low_mmol) else ""
+        act_why = f"Glucose ({g:.1f} mmol/L) is falling ({roc_v*60:+.1f} mmol/L/hr) toward your {target_low_mmol:.1f} mmol/L lower boundary{_p10_bit}."
+        act_exp = "Interstitial sensor readings can lag blood glucose by 5–10 minutes during brisk drops. Pay attention to any early low-glucose symptoms and follow your personal diabetes management plan rather than waiting if you feel low."
+        next_chk = "Check your glucose again within 5–10 minutes (or sooner if you feel any low-glucose symptoms)."
     elif rapid_move:
         mean_title = f"{dir_label} {'within' if r_code == 'IN_RANGE' else ('above' if 'ABOVE' in r_code or r_code == 'HIGH' else 'near')} target range"
         mean_body = (

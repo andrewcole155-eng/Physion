@@ -262,31 +262,59 @@ def evaluate_polar_glycemic_intelligence(
             )
 
     if out.steps_today is not None and out.steps_today >= 2000:
-        step_base = (
-            "Above typical sedentary threshold (≥6,500 steps)"
-            if out.steps_today >= 6500
-            else "Moderate daytime movement recorded so far today"
+        step_val_str = (
+            f"{out.steps_today:,} steps"
+            + (f" · {out.active_kcal:.0f} active kcal" if out.active_kcal is not None else "")
+            + (f" · Latest HR {out.latest_hr_bpm:.0f} bpm" if out.latest_hr_bpm is not None else "")
         )
-        out.supportive_factors.append(
-            PhysiologicalFactorCard(
-                category="SUPPORTIVE",
-                title="Recent physical activity and step volume",
-                explanation=(
-                    "Regular daily movement is generally associated with steadier background insulin sensitivity "
-                    "compared with completely sedentary days."
-                ),
-                actual_value_str=(
-                    f"{out.steps_today:,} steps"
-                    + (f" · {out.active_kcal:.0f} active kcal" if out.active_kcal is not None else "")
-                    + (f" · Latest HR {out.latest_hr_bpm:.0f} bpm" if out.latest_hr_bpm is not None else "")
-                ),
-                data_category="Actual sensor measurement (Polar 3D accelerometer & optical HR)",
-                baseline_status=step_base,
-                reliability_status="Reliable daily wearable counter (synced via Polar Flow)",
-                evidence_level="Established physiological relationship",
-                priority=2 if out.steps_today >= 6500 else 1,
+        _high_act_low_risk = (
+            out.steps_today >= 15000
+            and (
+                (glucose_mmol is not None and glucose_mmol <= (target_low + 1.6))
+                or (forecast_30m_p50 is not None and forecast_30m_p50 <= (target_low + 1.2))
+                or (roc_mmol_min is not None and roc_mmol_min <= -0.04 and novo_iob_u >= 0.5)
             )
         )
+        if _high_act_low_risk:
+            out.monitoring_factors.append(
+                PhysiologicalFactorCard(
+                    category="MONITOR",
+                    title="High daily activity with lower or falling glucose",
+                    explanation=(
+                        "High daily step volume (≥15,000 steps) can increase background insulin sensitivity "
+                        "and overnight glucose uptake. Combined with lower or falling glucose or active insulin, "
+                        "this can amplify downward drift."
+                    ),
+                    actual_value_str=step_val_str,
+                    data_category="Actual sensor measurement (Polar 3D accelerometer & optical HR)",
+                    baseline_status="High-volume activity day (≥15,000 steps) — heightened post-activity insulin sensitivity",
+                    reliability_status="Reliable daily wearable counter (synced via Polar Flow)",
+                    evidence_level="Established physiological relationship (individual response varies)",
+                    priority=3,
+                )
+            )
+        else:
+            step_base = (
+                "Above typical sedentary threshold (≥6,500 steps)"
+                if out.steps_today >= 6500
+                else "Moderate daytime movement recorded so far today"
+            )
+            out.supportive_factors.append(
+                PhysiologicalFactorCard(
+                    category="SUPPORTIVE",
+                    title="Recent physical activity and step volume",
+                    explanation=(
+                        "Regular daily movement is generally associated with steadier background insulin sensitivity "
+                        "compared with completely sedentary days."
+                    ),
+                    actual_value_str=step_val_str,
+                    data_category="Actual sensor measurement (Polar 3D accelerometer & optical HR)",
+                    baseline_status=step_base,
+                    reliability_status="Reliable daily wearable counter (synced via Polar Flow)",
+                    evidence_level="Established physiological relationship",
+                    priority=2 if out.steps_today >= 6500 else 1,
+                )
+            )
 
     # 2. HRV / AUTONOMIC SIGNALS (Strictly correlation-safe — no cortisol claims!)
     if out.hrv_rmssd_ms is not None or out.ans_charge is not None:
