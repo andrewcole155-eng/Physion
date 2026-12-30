@@ -396,6 +396,45 @@ def _render_polar_kpi_card(
     )
 
 
+def _ensure_full_horizon_cgm_df(cgm_df: Optional[pd.DataFrame], days_horizon: int) -> Optional[pd.DataFrame]:
+    """Loads full real CGM history from PostgreSQL across `days_horizon` whenever the passed sidebar slice is shorter."""
+    now_utc = datetime.now(timezone.utc)
+    cutoff_utc_naive = (now_utc - timedelta(days=max(1, int(days_horizon)))).replace(tzinfo=None)
+
+    # Check if passed cgm_df already covers at least 85% of the requested horizon
+    if cgm_df is not None and not cgm_df.empty and "timestamp" in cgm_df.columns:
+        try:
+            ts_min = pd.to_datetime(cgm_df["timestamp"], utc=True, errors="coerce").min()
+            if pd.notna(ts_min) and ts_min <= (now_utc - timedelta(days=max(1, int(days_horizon)) * 0.85)):
+                return cgm_df
+        except Exception:
+            pass
+
+    try:
+        from sqlalchemy import text
+        from app.database.sqlite import SessionLocal
+        with SessionLocal() as db:
+            rows = db.execute(
+                text(
+                    """
+                    SELECT timestamp, glucose_mmol
+                    FROM telemetry_records
+                    WHERE node_id = 'NODE-01'
+                      AND data_origin IN ('PHYSICAL', 'HISTORICAL_IMPORT')
+                      AND glucose_mmol IS NOT NULL
+                      AND timestamp >= :cutoff
+                    ORDER BY timestamp ASC
+                    """
+                ),
+                {"cutoff": cutoff_utc_naive},
+            ).fetchall()
+        if rows:
+            return pd.DataFrame(rows, columns=["timestamp", "glucose_mmol"])
+    except Exception:
+        pass
+    return cgm_df
+
+
 def _build_hr_skin_cgm_figure(
     hr_df: pd.DataFrame,
     skin_df: pd.DataFrame,
@@ -412,14 +451,15 @@ def _build_hr_skin_cgm_figure(
         row_heights=[0.62, 0.38],
         specs=[[{"secondary_y": True}], [{"secondary_y": False}]],
         subplot_titles=(
-            "Continuous Optical Heart Rate (BPM) vs. Actual Sensor Glucose (mmol/L)",
-            "Wrist Distal Wrist Skin Temperature (°C)",
+            "Continuous Optical Heart Rate (BPM) vs. Sensor Glucose (mmol/L)",
+            "Wrist Skin Temperature (°C)",
         ),
     )
 
     now_aest = datetime.now(timezone.utc).astimezone(AEST_TZ)
     cutoff = now_aest - timedelta(days=max(1, days_horizon))
 
+    cgm_df = _ensure_full_horizon_cgm_df(cgm_df, days_horizon)
     # CGM Glucose trace on Row 1 Left Axis (if available)
     if cgm_df is not None and not cgm_df.empty and "glucose_mmol" in cgm_df.columns:
         gdf = cgm_df.copy()
@@ -618,7 +658,7 @@ def render_polar_console2_longitudinal_section(
     st.markdown("---")
     st.markdown(
         '<div style="font-size:1.42rem; font-weight:800; color:#f0f6fc; margin-top:8px; margin-bottom:4px;">'
-        "⌚ Connected Smartwatch — Multi-Day Activity, Sleep & Recovery Trends"
+        "7. Connected Smartwatch — Multi-Day Activity, Sleep & Recovery Trends"
         "</div>",
         unsafe_allow_html=True,
     )
@@ -660,6 +700,7 @@ def render_polar_console2_longitudinal_section(
         st.info("No smartwatch records synced yet. Open 'Watch Sync, Backups & Data Source' in the sidebar to sync your smartwatch.")
         return
 
+    st.markdown("<div class=\"physion-reading-guide\" style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> Six multi-day smartwatch vital signs (heart rate, daily steps, cardio workload, wrist temperature, HRV recovery, and sleep quality) that often explain background shifts in insulin sensitivity.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Each card displays your latest reading in large text, your typical multi-day middle range (<strong>Median &amp; IQR</strong>) underneath, and a mini trendline across days — making it easy to spot unusually active days, disrupted nights, or elevated resting heart rate/temperature.</div></div>", unsafe_allow_html=True)
     hr_df: pd.DataFrame = bundle["hr_df"]
     skin_df: pd.DataFrame = bundle["skin_df"]
     hrv_df: pd.DataFrame = bundle["hrv_df"]
@@ -747,7 +788,7 @@ def render_polar_console2_longitudinal_section(
     r2c1, r2c2, r2c3 = st.columns(3, gap="medium")
     with r2c1:
         _render_polar_kpi_card(
-            title="Wrist Wrist Skin Temp",
+            title="Wrist Skin Temperature",
             badge=f"Measured · n={skin_st['n']} sample(s)",
             primary_val=f"{skin_st['latest']:.2f} °C" if skin_st["latest"] is not None else "Awaiting skin temp",
             robust_line=(
@@ -783,7 +824,7 @@ def render_polar_console2_longitudinal_section(
     with r2c3:
         spo2_latest = float(spo2_df["spo2_pct"].iloc[-1]) if not spo2_df.empty else None
         _render_polar_kpi_card(
-            title="Sleep Plus Stages & SpO2",
+            title="Overnight Sleep & SpO2",
             badge=f"{slp_st['n']} night(s) · {len(spo2_df)} SpO2",
             primary_val=(
                 f"{slp_st['latest']:.0f} / 100" if slp_st["latest"] is not None
@@ -808,7 +849,7 @@ def render_polar_console2_longitudinal_section(
             "💓 Continuous HR, Skin Temp & CGM Glucose",
             "🏃 Daily Steps, Active Energy & Cardio Strain",
             "⚡ Wrist ECG Waveform & Pulse Timing",
-            "😴 Sleep Stages, ANS Recharge & PG16 Vault Ledger",
+            "😴 Sleep Stages, Overnight Recovery & Signal Coverage",
         ],
         index=0,
         horizontal=True,

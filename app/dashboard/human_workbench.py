@@ -596,6 +596,7 @@ def render_human_centred_workbench_console4(
     )
 
     with st.expander("🔌 Sensor Sync & Historical CSV Import (LibreLinkUp & LibreView)", expanded=False):
+        st.markdown("<div class=\"physion-reading-guide\" style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> Your sensor connection health check and one-click importer for historical LibreView CSV downloads.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> For normal daily use, automatic live polling keeps your readings current without touching this panel. Open this only if your live connection stalls or if you want to upload a multi-month CSV export from LibreView.</div></div>", unsafe_allow_html=True)
         dc1, dc2 = st.columns([1.0, 1.35], gap="large")
         with dc1:
             st.markdown("#### Live Sensor Sync")
@@ -751,6 +752,7 @@ def render_human_centred_workbench_console4(
     # SECTION A — EXPLORE A SCENARIO
     # =========================================================================
     st.markdown('<div class="wb-sec-heading">Section A · Explore a Scenario</div>', unsafe_allow_html=True)
+    st.markdown("<div class=\"physion-reading-guide\" style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> An interactive learning sandbox where you can test 'What-If' situations (like faster vs. slower carbs, meal timing, or brisk walking) without affecting your real logbook.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Pick an everyday situation card below, adjust the sliders to experiment, or switch on <strong>Compare Two Scenarios (A vs. B)</strong> to see two hypothetical choices side by side. Never use sandbox simulations to calculate real insulin doses.</div></div>", unsafe_allow_html=True)
     st.markdown(
         '<div class="wb-sec-sub">Choose an everyday situation below, then adjust the simple sliders to explore a hypothetical glucose curve.</div>',
         unsafe_allow_html=True,
@@ -894,6 +896,7 @@ def render_human_centred_workbench_console4(
         # SECTION C — ADVANCED RESEARCH (Collapsible inside control surface)
         # =====================================================================
         with st.expander("🔬 Section C · Advanced Research (Experimental Model Inputs, Parameters & Data Stream)", expanded=False):
+            st.markdown("<div class=\"physion-reading-guide\" style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> Advanced physiological parameters (like absorption time constants and sensitivity assumptions) used by the simulator under the hood.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Leave these on their defaults for everyday educational exploring; open only if you want to inspect or tweak underlying mathematical assumptions for research.</div></div>", unsafe_allow_html=True)
             st.markdown(
                 """
                 <div class="wb-exp-notice">
@@ -1050,6 +1053,7 @@ def render_human_centred_workbench_console4(
     # SECTION B — UNDERSTAND THE RESULTS (Foundation; expanded in Stage 3)
     # =========================================================================
     st.markdown('<div class="wb-sec-heading">Section B · Understand the Results</div>', unsafe_allow_html=True)
+    st.markdown("<div class=\"physion-reading-guide\" style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> Summary milestones from your hypothetical simulation — highlighting starting glucose, peak height, lowest dip, and where the simulated curve finishes.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Check whether the simulated peak climbs above 10.0 mmol/L or dips below 3.9 mmol/L on the summary cards before scrolling down to inspect the full curve.</div></div>", unsafe_allow_html=True)
     st.markdown(
         '<div class="wb-sec-sub">Your simulated glucose response — hypothetical model output, not real-time sensor readings.</div>',
         unsafe_allow_html=True,

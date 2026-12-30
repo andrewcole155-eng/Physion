@@ -488,6 +488,21 @@ workspace = st.sidebar.radio(
     label_visibility="collapsed",
 )
 
+with st.sidebar.expander("📖 How to Use & Daily Checklist", expanded=False):
+    st.markdown(
+        "**What you need to do each day:**\n"
+        "1. **Wear your CGM & smartwatch:** Live glucose updates automatically every minute; smartwatch heart rate, steps, sleep, and temperature sync in the background.\n"
+        "2. **Log meals & rapid insulin (`🍽️` below):** Whenever you eat or take NovoRapid, log the carbs (or snap a meal photo) and the units you took so active insulin and digestion estimates stay accurate.\n"
+        "3. **Log standalone corrections (`💉` below):** Record any rapid insulin taken without food.\n"
+        "4. **Confirm nightly background insulin (`🛡️` below):** Tap around 8:15 PM to record your long-acting Toujeo & Levemir doses.\n\n"
+        "**Which screen should I look at?**\n"
+        "- **1. Live Glucose:** Everyday snapshot — where your glucose is right now, where it is heading next, and whether to monitor closely.\n"
+        "- **2. Trends (AGP):** Multi-day report card — recurring time-of-day highs/lows, glucose steadiness, and smartwatch trends.\n"
+        "- **3. System Graph:** Visual map showing how food, active insulins, and activity are pushing or pulling on your glucose.\n"
+        "- **4. What-If Explorer:** Educational sandbox to test hypothetical meal/timing scenarios (never for dosing) and import sensor CSVs.\n"
+        "- **5. Logbook & Export:** Printable meal/insulin history paired with +2h glucose outcomes for your diabetes care team."
+    )
+
 # 2. VIEW & TIME WINDOW
 st.sidebar.markdown('<div class="sb-sec-label">View &amp; Time Window</div>', unsafe_allow_html=True)
 auto_refresh_60s = st.sidebar.toggle("Live 60s Auto-Refresh", value=True)

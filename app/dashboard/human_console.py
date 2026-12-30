@@ -2611,6 +2611,7 @@ def render_human_centred_console1(
 
         # 7B. SIMPLIFIED DIABETES PERFORMANCE SUMMARY (Selectable Reporting Period)
         st.markdown('<div class="hc-section-heading">Glucose Performance Summary</div>', unsafe_allow_html=True)
+        st.markdown("<div class=\"physion-reading-guide\" style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> Five core scorecard numbers summarizing how steady and in-range your glucose was across the selected reporting window, with mini trendlines across time.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Aim for <strong>Time in Range</strong> (card 1) above 70%, <strong>Time Below Range</strong> (card 2) below 4%, and <strong>Glucose Variability</strong> (card 5) at or below 36% (lower % means smoother swings around your <strong>Typical Glucose</strong>).</div></div>", unsafe_allow_html=True)
         period_choice = st.selectbox(
             "Select reporting period:",
             options=["Last 6 hours", "Last 24 hours", "All available history"],
@@ -2735,6 +2736,7 @@ def render_human_centred_console1(
             _therm, _f_audit = {}, {}
 
         with st.expander("🎯 Live STGNN Forecast Accuracy Ledger & Brisbane Thermal Perfusion (NODE-12)", expanded=False):
+            st.markdown("<div class=\"physion-reading-guide\" style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> How accurate the prediction model has actually been on your real past readings, alongside local outdoor heat/humidity context.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> <strong>Out-of-Sample MAE</strong> is the average gap (in mmol/L) between earlier predictions and what your sensor actually read 15, 30, and 60 minutes later — <strong>smaller numbers mean sharper predictions</strong>. <strong>80% Band Cov</strong> shows how often real readings landed inside the purple shaded range, and <strong>Thermal Load</strong> notes warm weather that can slightly speed up skin blood flow and insulin absorption.</div></div>", unsafe_allow_html=True)
             fa1, fa2, fa3, fa4 = st.columns(4)
             for col_obj, h_m in zip((fa1, fa2, fa3), (15, 30, 60)):
                 h_stat = _f_audit.get(h_m)
@@ -2770,6 +2772,7 @@ def render_human_centred_console1(
         # 8. ADVANCED INTELLIGENCE & SENSOR DIAGNOSTICS (Collapsed by default)
         st.markdown("")
         with st.expander("🔬 Advanced Intelligence & Sensor Diagnostics", expanded=False):
+            st.markdown("<div class=\"physion-reading-guide\" style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> Behind-the-scenes sensor wear progress (out of 15 days), smoothed glucose speed, and live health checks on every data stream.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Check the <strong>progress bar at the top</strong> to see how many days your current arm sensor has been worn. The three columns underneath are technical health checks confirming whether each input comes from a real physical device (<code>PHYSICAL</code>) or a scheduled math estimate (<code>SCHEDULED_PK</code>) — everyday users rarely need to act on these.</div></div>", unsafe_allow_html=True)
             st.caption(
                 "Engineering, physics-informed pharmacokinetic, and Sequence-STGNN diagnostics preserved for technical review."
             )

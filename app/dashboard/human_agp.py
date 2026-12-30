@@ -1115,7 +1115,7 @@ def _fetch_agp_metabolic_events(
                 )
             if units > 0:
                 is_basal = any(b in brand for b in ("TOUJEO", "LEVEMIR", "BASAL"))
-                short_b = "Toujeo" if "TOUJEO" in brand else ("Levemir" if "LEVEMIR" in brand else "NR")
+                short_b = "Toujeo" if "TOUJEO" in brand else ("Levemir" if "LEVEMIR" in brand else "NovoRapid")
                 u_fmt = f"{units:.0f}U" if abs(units - round(units)) < 1e-6 else f"{units:.1f}U"
                 out.append(
                     {
@@ -1339,7 +1339,7 @@ def _build_kinematics_stack_figure(
         ),
     )
 
-    ev_sub = (metabolic_events or [])[:60]
+    ev_sub = (metabolic_events or [])[-160:]
 
     if not kin_df.empty:
         t_x = _fast_aest_x(kin_df["aest_dt"])
@@ -1648,7 +1648,7 @@ def _build_3d_spatiotemporal_helix_figure(
     # 5. Pin Logged Meals & Insulin directly onto the 3D helix
     if metabolic_events:
         ev_x, ev_y, ev_z, ev_txt, ev_cols, ev_hov = [], [], [], [], [], []
-        for ev in metabolic_events[:50]:
+        for ev in metabolic_events[-160:]:
             ev_ns = pd.Timestamp(ev["aest_dt"]).value
             ev_x.append(ev["aest_dt"].strftime("%Y-%m-%d %H:%M:%S"))
             ev_y.append(float(np.interp(ev_ns, ts_ns, g_arr)))
@@ -1892,7 +1892,7 @@ def _build_redesigned_excursion_figure(
         y_hi = max(thr * 1.25, float(np.nanmax(z_num)) * 1.08) if np.isfinite(z_num).any() else 4.0
 
         if metabolic_events:
-            ev_sub = metabolic_events[:60]
+            ev_sub = metabolic_events[-160:]
             _add_vectorized_event_vlines(fig, ev_sub, y_lo, y_hi)
 
         fig.add_trace(
@@ -1928,7 +1928,7 @@ def _build_redesigned_excursion_figure(
             )
 
         if metabolic_events:
-            ev_sub = metabolic_events[:60]
+            ev_sub = metabolic_events[-160:]
             ts_num = _series_to_epoch_ns(z_df["aest_dt"])
             ev_ns = np.array([_scalar_to_epoch_ns(e["aest_dt"]) for e in ev_sub], dtype=np.int64)
             ev_ys = np.interp(ev_ns, ts_num, z_num).tolist()
@@ -3167,6 +3167,7 @@ def render_human_centred_agp_console2(
 
     # SECTION 2 — YOUR GLUCOSE PATTERNS EXPLAINED + DO I NEED TO DO ANYTHING? (Hierarchy #2)
     st.markdown('<div class="agp-section-title">2. Your Glucose Patterns Explained & Review Status</div>', unsafe_allow_html=True)
+    st.markdown("<div class=\"physion-reading-guide\" style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> Plain-English takeaways summarizing your biggest time-of-day strengths, trouble spots, and meal-logging coverage.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Read the three summary cards from left to right: <strong>Card 1</strong> flags what typically happens over the next 2 hours of the clock, <strong>Card 2</strong> compares overnight vs. daytime control, and <strong>Card 3</strong> shows whether any big glucose spikes lacked a meal log.</div></div>", unsafe_allow_html=True)
     p_col1, p_col2 = st.columns([1.35, 1.0], gap="medium")
     with p_col1:
         bullets_html = "".join(
@@ -3205,6 +3206,7 @@ def render_human_centred_agp_console2(
 
     # SECTION 3 — TIME SPENT IN EACH GLUCOSE RANGE (Hierarchy #3)
     st.markdown('<div class="agp-section-title">3. Time Spent in Each Glucose Range</div>', unsafe_allow_html=True)
+    st.markdown("<div class=\"physion-reading-guide\" style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> A detailed five-tier breakdown separating mild highs and lows from more urgent extremes, converted into everyday hours and minutes.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Focus first on keeping <strong>Very Low (<3.0 mmol/L)</strong> near zero and <strong>Low (3.0–3.8 mmol/L)</strong> minimal for safety, then work on shifting yellow/orange high-glucose hours back into the <strong>green Target Range (3.9–10.0 mmol/L)</strong>.</div></div>", unsafe_allow_html=True)
     completeness_clause = (
         f"Percentages cover {q.n_dedup_obs} observations across about {audit.covered_hours:.1f} hours of active sensor coverage."
         + (
@@ -3281,11 +3283,10 @@ def render_human_centred_agp_console2(
             agp_fig = _build_redesigned_agp_figure(
                 audit.profile_bins_df, target_low=target_low, target_high=target_high
             )
-            st.markdown("<div style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> Your typical 24-hour daily glucose rhythm — folding multiple days onto one Midnight-to-Midnight clock to reveal recurring trouble spots (like dawn rises or post-dinner highs).</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> The <strong>solid green line</strong> is your typical (median) glucose at each time of day. A <strong>narrow teal/blue ribbon</strong> means your glucose is predictable at that hour; a <strong>wide bulging ribbon</strong> means results vary widely from day to day at that time.</div></div>", unsafe_allow_html=True)
-            st.markdown("<div style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> Your 24-hour glucose profile folded onto a single Midnight-to-Midnight clock.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Keep the <strong>green median line</strong> and shaded bands inside the <strong>3.9–10.0 mmol/L target corridor</strong>. Bulges above 10.0 or dips near 3.9 pinpoint times of day worth reviewing.</div></div>", unsafe_allow_html=True)
-        st.plotly_chart(agp_fig, width="stretch")
+            st.markdown("<div class=\"physion-reading-guide\" style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> Your typical 24-hour daily glucose rhythm — folding multiple days onto one Midnight-to-Midnight clock to reveal recurring trouble spots (like morning rises or post-dinner highs).</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> The <strong>solid green line</strong> is your typical (median) glucose at each hour. A <strong>narrow teal/blue ribbon</strong> means your glucose behaves consistently at that time of day; a <strong>wide bulging ribbon</strong> means results vary widely from day to day at that hour.</div></div>", unsafe_allow_html=True)
+            st.plotly_chart(agp_fig, width="stretch")
         with tab_multiday:
-            st.markdown("<div style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> How your daily glucose average and day-to-day spread have shifted across consecutive calendar days.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Follow the central line across dates to spot multi-day drift (such as illness, stress, or active weekends) and check whether each day's shaded band stays mostly inside the 3.9–10.0 mmol/L target rails.</div></div>", unsafe_allow_html=True)
+            st.markdown("<div class=\"physion-reading-guide\" style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> How your daily glucose average and day-to-day spread have shifted across consecutive calendar days.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Follow the central line across dates to spot multi-day drift (such as illness, stress, or active weekends) and check whether each day's shaded ribbon stays mostly between the 3.9 and 10.0 mmol/L target lines.</div></div>", unsafe_allow_html=True)
             st.plotly_chart(_long_fig, width="stretch")
             st.caption(
                 f"Shows how your daily median glucose, middle 50% (IQR), and 10th–90th percentile spread evolved across each calendar day in **{period_sel.lower()}**."
@@ -3294,6 +3295,7 @@ def render_human_centred_agp_console2(
         agp_fig = _build_redesigned_agp_figure(
             audit.profile_bins_df, target_low=target_low, target_high=target_high
         )
+        st.markdown("<div class=\"physion-reading-guide\" style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> Your 24-hour glucose profile folded onto a Midnight-to-Midnight clock.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Keep the <strong>green median line</strong> and shaded bands inside the <strong>3.9–10.0 mmol/L target corridor</strong>. Bulges above 10.0 or dips near 3.9 pinpoint times of day worth reviewing.</div></div>", unsafe_allow_html=True)
         st.plotly_chart(agp_fig, width="stretch")
 
     with st.expander("📖 What do the lines and shaded bands on this 24-hour profile mean?", expanded=False):
@@ -3312,6 +3314,7 @@ def render_human_centred_agp_console2(
 
     # SECTION 5 — HOW MUCH DOES YOUR GLUCOSE FLUCTUATE? (Separated CV & MAGE — Hierarchy #5)
     st.markdown('<div class="agp-section-title">5. How Much Does Your Glucose Fluctuate?</div>', unsafe_allow_html=True)
+    st.markdown("<div class=\"physion-reading-guide\" style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> How smooth or 'roller-coaster' your glucose readings are — because two people can have the exact same average glucose while one has gentle waves and the other has sharp highs and lows.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> <strong>Left card (CV %):</strong> Measures overall bounce relative to your average — <strong>under 36%</strong> generally indicates steadier, lower-risk daily control. <strong>Right card (MAGE):</strong> Measures the average height (in mmol/L) of your biggest daily peaks-to-valleys — <strong>smaller mmol/L swings</strong> mean gentler post-meal peaks and recoveries. Mini-sparklines at the bottom track whether your daily steadiness is trending flatter over time.</div></div>", unsafe_allow_html=True)
     st.markdown(
         '<div class="agp-section-sub">Two complementary measures of glucose steadiness, separated so each is easy to interpret.</div>',
         unsafe_allow_html=True,
@@ -3444,7 +3447,7 @@ def render_human_centred_agp_console2(
         )
 
     _agp_events = _agp_events_early
-    _s6_fp = f"{len(df_filtered)}|{df_filtered['glucose_mmol'].iloc[-1] if not df_filtered.empty else 0}|{len(_agp_events or [])}|{_agp_events[0]['aest_dt'] if _agp_events else 'none'}"
+    _s6_fp = f"{len(df_filtered)}|{df_filtered['glucose_mmol'].iloc[-1] if not df_filtered.empty else 0}|{len(_agp_events or [])}|{f"{_agp_events[0]['aest_dt']}_{_agp_events[-1]['aest_dt']}" if _agp_events else 'none'}"
     z_fig = _cached_s6_excursion_fig(_s6_fp, audit, _agp_events)
     st.markdown("<div style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> Unusual glucose swings (spikes or drops) that stood out sharply against your normal personal baseline, paired with your logged meals and insulin.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Highlighted markers flag readings that jumped well outside your usual pattern. Check the <strong>vertical dotted meal/insulin lines</strong>: if a spike lines up with a meal log, it explains the trigger; if no line is nearby, an unlogged snack, missed dose, or stress event may be involved.</div></div>", unsafe_allow_html=True)
     st.plotly_chart(z_fig, width="stretch")
@@ -3530,6 +3533,21 @@ def render_human_centred_agp_console2(
                 unsafe_allow_html=True,
             )
 
+        with st.expander("🧠 Deep Dive: Why Physics Derivatives & Phase-Space Orbits Are a Novel Lens for Glucose", expanded=False):
+            st.markdown(
+                "Most standard diabetes reports treat glucose like a static photograph — counting what share of readings sat between `3.9` and `10.0 mmol/L`. "
+                "**Glucose Kinematics** instead treats your body as a *moving physical system*, unlocking early-warning signals hidden inside the curve's momentum:\n\n"
+                "1. **Velocity ($dG/dt$, mmol/L/hr) — Your Speedometer:** Measures signed direction and pace (`+` climbing, `−` falling). **Speed ($|v|$)** strips the sign to measure pure overall metabolic turbulence.\n"
+                "2. **Acceleration ($d^2G/dt^2$, mmol/L/hr²) — Gas Pedal vs. Insulin Brake Pedal:** Measures whether a climb or drop is *speeding up* or *slowing down*. "
+                "Crucially, after a meal, **acceleration turns negative roughly 15–30 minutes before your glucose actually peaks**. Seeing negative acceleration while glucose is still rising shows that active insulin is already braking the climb — a classic insight that helps explain why extra 'impatience' doses mid-climb often cause late lows.\n"
+                "3. **Jerk ($d^3G/dt^3$, mmol/L/hr³) — Biological Smoothness vs. Sensor Shock:** Real digestion and subcutaneous insulin act through fluid compartments, producing relatively smooth changes in acceleration. "
+                "Extreme isolated jerk spikes often point either to rapid liquid sugars hitting the bloodstream or to **mechanical sensor compression** (rolling onto your arm overnight, squeezing interstitial fluid away from the filament).\n"
+                "4. **2D Phase-Space Orbits ($G$ vs. $dG/dt$) — The Clockwise Meal Loop:** Plotting *where glucose is* (horizontal) against *how fast it is moving* (vertical) turns every meal-and-recovery cycle into a **clockwise orbit** across four quadrants:\n"
+                "   - *Top-Left → Top-Right (Climbing):* Carbs enter the blood (`Velocity > 0`). Once insulin braking takes hold, the loop bends downward toward `Velocity = 0` at its rightmost peak.\n"
+                "   - *Bottom-Right → Bottom-Left (Recovering):* Glucose descends (`Velocity < 0`) back toward baseline. When the loop flattens gently back into the **central green cruising box** (`3.9–10.0 mmol/L`, speed within `±1.8 mmol/L/hr`), the landing is cushioned; a steep plunge toward the bottom-left warns of excess downward momentum.\n"
+                "5. **3D Spatio-Temporal Helix (`Time × G × dG/dt`):** Pulls those 2D clockwise loops forward along a time axis like a coiled spring so you can inspect *which specific meal or night* generated wide high-energy coils versus tight, calm cruising."
+            )
+
         kc1, kc2, kc3, kc4 = st.columns(4, gap="medium")
         with kc1:
             _render_kin_spark_card(
@@ -3587,7 +3605,7 @@ def render_human_centred_agp_console2(
                 key="agp_s6b_lazy_view_radio",
             )
             if _chosen_k_view == _k_views[0]:
-                st.markdown("<div style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> How fast your glucose was rising or falling (speed) and where momentum suddenly sped up or braked.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Values <strong>above zero</strong> mean glucose is climbing; values <strong>below zero</strong> mean glucose is falling. Sharp peaks show moments when fast carbs kicked in or active insulin braked a rise.</div></div>", unsafe_allow_html=True)
+                st.markdown("<div style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> How fast your glucose was rising or falling (speed) and where momentum suddenly sped up or braked.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> <strong>Top track (Velocity &amp; Speed):</strong> Above 0 is rising, below 0 is falling. <strong>Middle track (Acceleration):</strong> Watch when the purple curve dips below 0 during a post-meal rise — that marks the exact moment insulin braking starts overcoming carb absorption, ahead of the visible glucose peak. <strong>Bottom track (Jerk):</strong> Tall narrow spikes highlight sudden metabolic impulses or overnight arm-sensor compression jolts.</div></div>", unsafe_allow_html=True)
                 st.plotly_chart(
                     _cached_s6b_kin_stack_fig(_s6_fp, _kin_df, _agp_events),
                     width="stretch",
@@ -3662,7 +3680,8 @@ def render_human_centred_agp_console2(
     except Exception as _polar_c2_err:
         st.warning(f"Smartwatch longitudinal panel notice: {_polar_c2_err}")
 
-    with st.expander("🔬 7. Advanced Statistical Diagnostics & Data Quality Details", expanded=False):
+    with st.expander("🔬 8. Advanced Statistical Diagnostics & Data Quality Details", expanded=False):
+        st.markdown("<div class=\"physion-reading-guide\" style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> Data completeness, sensor gap checks, and outlier-resistant math metrics verifying that missing sensor readings did not skew your multi-day report.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Check sensor coverage % and gap counts to confirm your sensor was worn consistently across the selected period; the statistical estimators alongside them are engineering audit checks for technical or clinical review.</div></div>", unsafe_allow_html=True)
         st.caption("Complete preserved statistical estimators, mixed-cadence weighting audit, and missing-data gap log.")
         ad1, ad2, ad3 = st.columns(3)
         with ad1:

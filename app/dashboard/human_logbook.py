@@ -1135,6 +1135,7 @@ def render_human_centred_logbook_console5(
                 help="Ready-to-share logbook joining each meal/bolus with nearest dual-unit sensor glucose at event time and +2 hours later.",
             )
 
+    st.markdown("<div class=\"physion-reading-guide\" style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> Your complete shareable diabetes record — combining summary scorecard tiles, one-click clinical CSV downloads (in both mmol/L and mg/dL), and detailed event tables below.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Use the <strong>date-range selector and CSV download buttons above</strong> when preparing for an endocrinologist or diabetes educator visit, then switch across the three tabs below to review paired meal outcomes, daily totals, or raw sensor readings.</div></div>", unsafe_allow_html=True)
     # 4. THREE SUB-TABS FOR PROGRESSIVE DISCLOSURE
     tab_logs, tab_daily, tab_cgm = st.tabs(
         [

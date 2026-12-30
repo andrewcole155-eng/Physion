@@ -2555,6 +2555,7 @@ def render_human_centred_graph_console3(
 
     # HIERARCHY 1 — WHAT IS YOUR BODY'S SYSTEM SHOWING? + DO I NEED TO DO ANYTHING?
     st.markdown('<div class="c3-sec-title">1. What Is Your Body\'s System Showing?</div>', unsafe_allow_html=True)
+    st.markdown("<div class=\"physion-reading-guide\" style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> A high-level summary of your current sensor reading, estimated blood glucose (accounting for the ~8-minute arm-fluid delay), and overall system sync status.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Compare your live arm-sensor glucose against the deconvolved blood estimate when glucose is moving rapidly — blood rises or drops typically lead interstitial arm fluid by several minutes.</div></div>", unsafe_allow_html=True)
     col_what, col_act = st.columns([1.35, 1.0], gap="medium")
     with col_what:
         with st.container(border=True):
@@ -2582,6 +2583,7 @@ def render_human_centred_graph_console3(
 
     # HIERARCHY 2 — CURRENT MODEL INTERPRETATION (Plain-English STGNN State + Calibration Honesty)
     st.markdown('<div class="c3-sec-title">2. Current Model Interpretation</div>', unsafe_allow_html=True)
+    st.markdown("<div class=\"physion-reading-guide\" style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> Which overall metabolic pattern the digital twin thinks best matches the last 30 minutes of combined glucose, insulin, meal, and smartwatch signals.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Treat the named state and confidence score as an educational pattern label (for example, post-meal rise vs. steady cruising) — always rely on your real CGM reading and physical symptoms first.</div></div>", unsafe_allow_html=True)
     raw_score_str = f"{snap.raw_softmax_prob_pct:.1f}% uncalibrated model score" if snap.raw_softmax_prob_pct is not None else "Score unavailable"
     st.markdown(
         f"""
@@ -2784,6 +2786,7 @@ def render_human_centred_graph_console3(
 
     # Stage 5 — Understandable Active Graph Relationships
     with st.expander("🔗 Explore Key Modelled Relationships & What They Mean", expanded=True):
+        st.markdown("<div class=\"physion-reading-guide\" style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> Plain-English explanations of the strongest active push-and-pull links between your meals, insulins, liver, smartwatch activity, and glucose right now.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Read from top to bottom — links are ranked by active strength so the biggest current upward pushers and downward pullers appear first.</div></div>", unsafe_allow_html=True)
         st.caption(
             "These arrows represent mathematical assumptions and statistical couplings inside the digital twin — "
             "they are not proof of clinical causation or medical instructions."
@@ -2810,6 +2813,7 @@ def render_human_centred_graph_console3(
 
     # HIERARCHY 4 — SUPPORTING PHYSIOLOGICAL INFORMATION (Replaces Correlator Evidence)
     st.markdown('<div class="c3-sec-title">4. Supporting Physiological Information</div>', unsafe_allow_html=True)
+    st.markdown("<div class=\"physion-reading-guide\" style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> The four key real-world context channels feeding your glucose model alongside your sensor: active rapid insulin, background long-acting insulin, digesting food carbs, and smartwatch movement/heart rate.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Check <strong>Observed</strong> on each card to verify the model sees your latest logged meals and doses, and read <strong>Limitation</strong> to remember what could be missing (for example, an unlogged snack or delayed high-fat digestion).</div></div>", unsafe_allow_html=True)
     st.markdown(
         '<div class="c3-sec-sub">Contextual observations provided to the model alongside your glucose readings (observations, not standalone causal proof).</div>',
         unsafe_allow_html=True,
@@ -2870,6 +2874,7 @@ def render_human_centred_graph_console3(
 
     # HIERARCHY 5 — YOUR EIGHT PHYSIOLOGICAL COMPONENTS (Replaces Dense 8-Row Table)
     st.markdown('<div class="c3-sec-title">5. Active Physiological & Kinematic Components (All Nodes)</div>', unsafe_allow_html=True)
+    st.markdown("<div class=\"physion-reading-guide\" style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> An itemized status directory of every individual body, insulin, sensor, and smartwatch compartment inside the 15-node digital twin.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Scan the badge on each card to see whether a value is a direct <strong>Physical Measurement</strong> (sensor or smartwatch) or a <strong>Model / Scheduled Estimate</strong> calculated from your logs, along with how fresh it is.</div></div>", unsafe_allow_html=True)
     st.markdown(
         '<div class="c3-sec-sub">Every node in the digital twin with identifiable data provenance, freshness, and expandable technical parameters.</div>',
         unsafe_allow_html=True,
@@ -2912,6 +2917,7 @@ def render_human_centred_graph_console3(
     # HIERARCHY 6 — ADVANCED GRAPH INTELLIGENCE, CONSISTENCY AUDIT & DIAGNOSTICS
     st.markdown("")
     with st.expander("🔬 6. Advanced Graph Intelligence, Data Consistency Audit & STGNN Diagnostics", expanded=False):
+        st.markdown("<div class=\"physion-reading-guide\" style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> Engineering self-checks verifying that all consoles agree on active insulin and sensor numbers, alongside raw neural-network class scores and connection weights.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> In the top table, <strong>CONSISTENT</strong> confirms there is no data mismatch across screens. In the bottom table, larger <strong>Attribution Scores</strong> show which graph connections carried the most weight in the latest prediction.</div></div>", unsafe_allow_html=True)
         st.markdown("##### Cross-Source Data Consistency Audit")
         audit_rows = [
             {
