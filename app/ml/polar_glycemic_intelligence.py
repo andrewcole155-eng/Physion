@@ -1,6 +1,6 @@
 # app/ml/polar_glycemic_intelligence.py
 """
-Human-Centred Wearable Physiological Context Evaluator (Polar Vantage M3).
+Human-Centred Wearable Physiological Context Evaluator (connected smartwatch).
 Non-clinical observational module:
 - Distinguishes correlation / exploratory associations from established physiology.
 - Never equates spot low HRV with confirmed cortisol elevation or sympathetic activation.
@@ -121,7 +121,7 @@ def evaluate_polar_glycemic_intelligence(
     polar_rows_override: Optional[List[Dict[str, Any]]] = None,
 ) -> PolarConsole1Intelligence:
     """
-    Evaluates Polar Vantage M3 telemetry into scientifically cautious, transparent
+    Evaluates connected smartwatch telemetry into scientifically cautious, transparent
     'Potentially supportive factors' and 'Factors worth monitoring'.
     """
     out = PolarConsole1Intelligence()
@@ -220,8 +220,8 @@ def evaluate_polar_glycemic_intelligence(
                         "Physical movement while rapid-acting insulin is still working may be associated with faster glucose decreases "
                         "than during quiet rest."
                     ),
-                    actual_value_str=f"{out.latest_hr_bpm:.0f} bpm (with ~{novo_iob_u:.2f} U estimated active insulin)",
-                    data_category="Actual sensor measurement (Polar optical HR) + Derived calculation (logged IOB)",
+                    actual_value_str=f"{out.latest_hr_bpm:.0f} bpm (with about {novo_iob_u:.2f} U estimated active insulin)",
+                    data_category="Actual sensor measurement (smartwatch optical heart rate) + Derived calculation (logged IOB)",
                     baseline_status=hr_baseline_txt,
                     reliability_status=f"Reliable optical wrist HR ({hr_time_str})",
                     evidence_level="Established physiological relationship (exercise + active insulin interaction)",
@@ -236,7 +236,7 @@ def evaluate_polar_glycemic_intelligence(
                     title="Moderate aerobic heart rate during above-average glucose",
                     explanation="Steady physical movement helps working muscles take up glucose directly from the bloodstream.",
                     actual_value_str=f"{out.latest_hr_bpm:.0f} bpm",
-                    data_category="Actual sensor measurement (Polar optical HR)",
+                    data_category="Actual sensor measurement (smartwatch optical heart rate)",
                     baseline_status=hr_baseline_txt,
                     reliability_status=f"Reliable optical wrist HR ({hr_time_str})",
                     evidence_level="Established physiological relationship (muscular glucose uptake)",
@@ -253,7 +253,7 @@ def evaluate_polar_glycemic_intelligence(
                         "followed later by increased insulin sensitivity."
                     ),
                     actual_value_str=f"{out.latest_hr_bpm:.0f} bpm",
-                    data_category="Actual sensor measurement (Polar optical HR)",
+                    data_category="Actual sensor measurement (smartwatch optical heart rate)",
                     baseline_status=hr_baseline_txt,
                     reliability_status=f"Optical wrist HR ({hr_time_str}; motion artifacts possible at peak intensity)",
                     evidence_level="Established physiological relationship (individual response varies)",
@@ -286,9 +286,9 @@ def evaluate_polar_glycemic_intelligence(
                         "this can amplify downward drift."
                     ),
                     actual_value_str=step_val_str,
-                    data_category="Actual sensor measurement (Polar 3D accelerometer & optical HR)",
+                    data_category="Actual sensor measurement (smartwatch motion & heart-rate sensors)",
                     baseline_status="High-volume activity day (≥15,000 steps) — heightened post-activity insulin sensitivity",
-                    reliability_status="Reliable daily wearable counter (synced via Polar Flow)",
+                    reliability_status="Reliable daily wearable counter (synced from connected smartwatch)",
                     evidence_level="Established physiological relationship (individual response varies)",
                     priority=3,
                 )
@@ -308,9 +308,9 @@ def evaluate_polar_glycemic_intelligence(
                         "compared with completely sedentary days."
                     ),
                     actual_value_str=step_val_str,
-                    data_category="Actual sensor measurement (Polar 3D accelerometer & optical HR)",
+                    data_category="Actual sensor measurement (smartwatch motion & heart-rate sensors)",
                     baseline_status=step_base,
-                    reliability_status="Reliable daily wearable counter (synced via Polar Flow)",
+                    reliability_status="Reliable daily wearable counter (synced from connected smartwatch)",
                     evidence_level="Established physiological relationship",
                     priority=2 if out.steps_today >= 6500 else 1,
                 )
@@ -326,7 +326,7 @@ def evaluate_polar_glycemic_intelligence(
             else f"ANS score {out.ans_charge:+.1f}"
         )
         base_txt = (
-            "Personal baseline not yet established (Polar requires ≥3 overnight sleeps to calibrate personal HRV range)"
+            "Personal baseline not yet established (requires at least 3 overnight sleeps to calibrate personal HRV range)"
             if no_base
             else (
                 f"Below your personal overnight baseline (ANS {out.ans_charge:+.1f})"
@@ -351,7 +351,7 @@ def evaluate_polar_glycemic_intelligence(
                         "though a single HRV reading does not prove stress-hormone elevation."
                     ),
                     actual_value_str=hrv_val_str,
-                    data_category="Actual sensor measurement (Polar Elixir ECG / R-R intervals)",
+                    data_category="Actual sensor measurement (smartwatch wrist ECG / beat-to-beat intervals)",
                     baseline_status=base_txt,
                     reliability_status=rel_txt,
                     evidence_level="Exploratory association (correlation only — not direct proof of hormone changes)",
@@ -365,7 +365,7 @@ def evaluate_polar_glycemic_intelligence(
                     title="Steady heart-rate variability (HRV) recovery",
                     explanation="Higher or steady overnight HRV is often associated with physical recovery and routine baseline conditions.",
                     actual_value_str=hrv_val_str,
-                    data_category="Actual sensor measurement (Polar Elixir HRV)",
+                    data_category="Actual sensor measurement (smartwatch overnight HRV sensor)",
                     baseline_status=base_txt,
                     reliability_status=rel_txt,
                     evidence_level="Exploratory association (observational recovery context)",
@@ -379,7 +379,7 @@ def evaluate_polar_glycemic_intelligence(
         sk_base = (
             f"{sleep_temp_delta:+.2f} °C relative to your personal overnight baseline"
             if sleep_temp_delta is not None
-            else "Personal multi-night skin temperature baseline still calibrating (comparing against ~32.8 °C typical wrist reference)"
+            else "Personal multi-night skin temperature baseline still calibrating (comparing against about 32.8 °C typical wrist reference)"
         )
         if out.vasodilation_factor >= 1.03:
             if novo_iob_u >= 0.65 and (g <= 5.2 or f30 <= 4.3):
@@ -410,7 +410,7 @@ def evaluate_polar_glycemic_intelligence(
                             "subcutaneous blood flow in the model's exploratory insulin-activity estimate, though local injection-site rates vary."
                         ),
                         actual_value_str=f"{sk_str}",
-                        data_category="Actual sensor measurement (Polar Elixir skin thermistor)",
+                        data_category="Actual sensor measurement (smartwatch wrist skin-temperature sensor)",
                         baseline_status=sk_base,
                         reliability_status="Reliable distal wrist thermistor (reflects local wrist warmth)",
                         evidence_level="Exploratory association (model interpretation)",
@@ -427,7 +427,7 @@ def evaluate_polar_glycemic_intelligence(
                     title="Shorter or disrupted overnight sleep",
                     explanation="Disrupted sleep is sometimes associated with reduced next-day insulin sensitivity or stronger morning glucose rises.",
                     actual_value_str=f"Sleep score {out.sleep_score:.0f}/100" + (f" ({deep_min:.0f} min deep sleep)" if deep_min is not None else ""),
-                    data_category="Derived calculation (Polar Sleep Plus Stages)",
+                    data_category="Derived calculation (smartwatch sleep-stage tracking)",
                     baseline_status="Below typical 70–85 restorative sleep score range",
                     reliability_status="Reliable full-night wearable sleep log",
                     evidence_level="Established physiological relationship (population-level association; day-to-day effect varies)",
@@ -441,7 +441,7 @@ def evaluate_polar_glycemic_intelligence(
                     title="Restorative overnight sleep",
                     explanation="Consistent, restful sleep is generally associated with steadier morning glucose patterns.",
                     actual_value_str=f"Sleep score {out.sleep_score:.0f}/100" + (f" ({deep_min:.0f} min deep sleep)" if deep_min is not None else ""),
-                    data_category="Derived calculation (Polar Sleep Plus Stages)",
+                    data_category="Derived calculation (smartwatch sleep-stage tracking)",
                     baseline_status="Within restorative sleep range (≥75/100)",
                     reliability_status="Reliable full-night wearable sleep log",
                     evidence_level="Established physiological relationship",
@@ -468,10 +468,10 @@ def evaluate_polar_glycemic_intelligence(
                     "Your heart rate, wrist skin temperature, and current activity are all within quiet resting ranges, "
                     "with no wearable stress or exercise-overlap modifiers active."
                 ),
-                actual_value_str=" · ".join(vals) if vals else "Polar Vantage M3 active",
-                data_category="Actual sensor measurement (Polar Vantage M3)",
+                actual_value_str=" · ".join(vals) if vals else "Connected smartwatch active",
+                data_category="Actual sensor measurement (connected smartwatch)",
                 baseline_status="Within neutral resting ranges (multi-night personal baselines continue calibrating)",
-                reliability_status="Reliable live Polar Flow sync",
+                reliability_status="Reliable connected smartwatch sync",
                 evidence_level="Observational baseline context (no strong upward or downward wearable pressure)",
                 priority=1,
             )
@@ -491,7 +491,7 @@ def evaluate_polar_glycemic_intelligence(
         parts.append(f"HRV {out.hrv_rmssd_ms:.1f} ms")
     if out.skin_temp_c is not None:
         parts.append(f"Wrist skin {out.skin_temp_c:.1f} °C")
-    out.summary_pill = " · ".join(parts) if parts else "Polar Vantage M3 connected"
+    out.summary_pill = " · ".join(parts) if parts else "Connected smartwatch active"
 
     if out.escalate_to_monitor:
         out.net_pressure_label = "Activity + active insulin overlap worth monitoring"

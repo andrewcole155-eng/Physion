@@ -707,7 +707,7 @@ def _build_c5_svg_sparkline(values: List[float], stroke_hex: str, width: int = 1
     if len(clean) < 2:
         clean = [clean[0], clean[0]] if len(clean) == 1 else [0.0, 0.0]
 
-    # Downsample to ~84 points max so high-frequency 1-min streams stay sharp and lightweight
+    # Downsample to about 84 points max so high-frequency 1-min streams stay sharp and lightweight
     max_pts = 84
     if len(clean) > max_pts:
         idxs = np.linspace(0, len(clean) - 1, max_pts).round().astype(int)
@@ -1146,6 +1146,7 @@ def render_human_centred_logbook_console5(
 
     # TAB A — UNIFIED MEAL & INSULIN LOGBOOK WITH DUAL-UNIT SENSOR CONTEXT
     with tab_logs:
+        st.markdown("<div style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> Every logged meal and insulin dose automatically paired with your sensor glucose at the time of the event and 2 hours later.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Compare <strong>Sensor @ Event</strong> with <strong>+2h Glucose</strong> on each row to see how specific meals settled two hours after eating — ready to review yourself or export for your diabetes care team.</div></div>", unsafe_allow_html=True)
         f1, f2, f3, f4 = st.columns([1.55, 1.15, 1.15, 0.95], gap="small")
         with f1:
             ev_pill = st.radio(
@@ -1294,6 +1295,7 @@ def render_human_centred_logbook_console5(
 
     # TAB B — DAILY SUMMARY ROLLUP (Day-by-Day Carbs, Insulin, Dual-Unit Median/IQR & Band %)
     with tab_daily:
+        st.markdown("<div style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> A day-by-day summary rollup combining total logged carbs, insulin totals, and daily sensor glucose performance.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Scan down the rows to compare high-carb or active days against each day's Time-in-Range and average glucose.</div></div>", unsafe_allow_html=True)
         st.caption(
             "Day-by-day Brisbane AEST rollup combining your logged carbohydrates and insulin totals with robust daily dual-unit glucose statistics."
         )
@@ -1309,6 +1311,7 @@ def render_human_centred_logbook_console5(
 
     # TAB C — PROGRESSIVE-DISCLOSURE CGM TELEMETRY TABLE
     with tab_cgm:
+        st.markdown("<div style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> Your raw timestamped sensor glucose stream shown in both Australian standard units (mmol/L) and international units (mg/dL).</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Use this table when cross-checking exact timestamps against a fingerstick meter or exporting raw sensor history for clinical software.</div></div>", unsafe_allow_html=True)
         t_col1, t_col2 = st.columns([2.2, 1.2])
         with t_col1:
             st.caption(

@@ -1,11 +1,11 @@
 # app/dashboard/polar_console2_analytics.py
 """
-Console 2 Longitudinal Polar Vantage M3 Biosensing & Time-Series Analytics.
+Console 2 Longitudinal connected smartwatch Biosensing & Time-Series Analytics.
 Reads directly from the permanent PostgreSQL 16 `polar_telemetry_raw` vault:
 - Robust statistics (Median, IQR [25th-75th], 10th-90th percentiles) over simple averages.
 - Inline zero-JS SVG sparkline KPI cards for instant trends.
 - Lazy-rendered, cached Plotly time-series charts (Continuous HR + Skin Temp + CGM,
-  Daily Steps/Calories/Cardio Strain, High-Res 130Hz Elixir ECG Waveform & PTT, Sleep & ANS).
+  Daily Steps/Calories/Cardio Strain, High-Res 130Hz Wrist ECG Waveform & PTT, Sleep & ANS).
 """
 from __future__ import annotations
 
@@ -113,7 +113,7 @@ def _svg_sparkline(values: List[float], stroke_hex: str = "#58a6ff", fill_rgba: 
 
 @st.cache_data(ttl=45, max_entries=8, show_spinner=False)
 def load_polar_longitudinal_bundle(days_horizon: int = 14) -> Dict[str, Any]:
-    """Loads and parses all archived Polar Vantage M3 telemetry streams from PostgreSQL 16."""
+    """Loads and parses all archived connected smartwatch telemetry streams from PostgreSQL 16."""
     now_aest = datetime.now(timezone.utc).astimezone(AEST_TZ)
     cutoff_aest = now_aest - timedelta(days=max(1, int(days_horizon)))
     cutoff_date_str = (cutoff_aest.date() - timedelta(days=1)).isoformat()
@@ -413,7 +413,7 @@ def _build_hr_skin_cgm_figure(
         specs=[[{"secondary_y": True}], [{"secondary_y": False}]],
         subplot_titles=(
             "Continuous Optical Heart Rate (BPM) vs. Actual Sensor Glucose (mmol/L)",
-            "Elixir Distal Wrist Skin Temperature (°C)",
+            "Wrist Distal Wrist Skin Temperature (°C)",
         ),
     )
 
@@ -461,10 +461,10 @@ def _build_hr_skin_cgm_figure(
             go.Scatter(
                 x=x_hr,
                 y=hr_df["hr_bpm"],
-                name="Polar Optical HR (bpm)",
+                name="Smartwatch Heart Rate (bpm)",
                 mode="lines",
                 line=dict(color="#ff7b72", width=1.8),
-                hovertemplate="<b>Polar HR:</b> %{y:.0f} bpm<br>%{x|%d %b %I:%M %p}<extra></extra>",
+                hovertemplate="<b>Smartwatch HR:</b> %{y:.0f} bpm<br>%{x|%d %b %I:%M %p}<extra></extra>",
             ),
             row=1, col=1, secondary_y=True,
         )
@@ -570,7 +570,7 @@ def _build_ecg_waveform_figure(ecg_rec: Dict[str, Any]) -> go.Figure:
     fig = go.Figure()
     if not wf:
         return fig
-    # Polar Vantage M3 wrist ECG samples ~130 Hz (3,154 samples ~= 24.3–30 seconds)
+    # connected smartwatch wrist ECG samples about 130 Hz (3,154 samples ~= 24.3–30 seconds)
     n_pts = len(wf)
     fs_hz = 130.0
     t_sec = np.arange(n_pts, dtype=float) / fs_hz
@@ -579,7 +579,7 @@ def _build_ecg_waveform_figure(ecg_rec: Dict[str, Any]) -> go.Figure:
             x=t_sec,
             y=wf,
             mode="lines",
-            name="Elixir Wrist ECG",
+            name="Wrist Wrist ECG",
             line=dict(color="#39d353", width=1.35),
             hovertemplate="t = %{x:.2f} s<br>ECG = %{y:.3f}<extra></extra>",
         )
@@ -614,17 +614,17 @@ def render_polar_console2_longitudinal_section(
     target_low: float = 3.9,
     target_high: float = 10.0,
 ) -> None:
-    """Renders Polar Vantage M3 Time-Series KPI Sparkline Cards & Multi-Stream Explorer inside Console 2."""
+    """Renders connected smartwatch Time-Series KPI Sparkline Cards & Multi-Stream Explorer inside Console 2."""
     st.markdown("---")
     st.markdown(
         '<div style="font-size:1.42rem; font-weight:800; color:#f0f6fc; margin-top:8px; margin-bottom:4px;">'
-        "⌚ Polar Vantage M3 — Longitudinal Biosensing & Physiological Trends"
+        "⌚ Connected Smartwatch — Multi-Day Activity, Sleep & Recovery Trends"
         "</div>",
         unsafe_allow_html=True,
     )
     st.markdown(
         '<div style="font-size:0.97rem; color:#c9d1d9; margin-bottom:16px; line-height:1.55;">'
-        "Archived directly from your permanent PostgreSQL 16 vault (<code>polar_telemetry_raw</code>). "
+        "Long-term wearable measurements synced from your connected smartwatch. "
         "Cards report robust medians, interquartile ranges (25th–75th percentile), and 10th–90th percentile spans so outlier spikes do not distort your baseline."
         "</div>",
         unsafe_allow_html=True,
@@ -633,7 +633,7 @@ def render_polar_console2_longitudinal_section(
     h_col1, h_col2 = st.columns([2.8, 1.2])
     with h_col1:
         horizon_lbl = st.radio(
-            "Polar telemetry time horizon:",
+            "Smartwatch trend window:",
             options=["Last 24 Hours", "Last 7 Days", "Last 14 Days", "Last 30 Days", "All Vault History"],
             index=2,
             horizontal=True,
@@ -657,7 +657,7 @@ def render_polar_console2_longitudinal_section(
         )
 
     if bundle.get("total_rows", 0) == 0:
-        st.info("No Polar Vantage M3 records found in PostgreSQL 16 yet. Use the sidebar 'Sync 27-Day Polar Buffer Now' button to pull telemetry.")
+        st.info("No smartwatch records synced yet. Open 'Watch Sync, Backups & Data Source' in the sidebar to sync your smartwatch.")
         return
 
     hr_df: pd.DataFrame = bundle["hr_df"]
@@ -723,7 +723,7 @@ def render_polar_console2_longitudinal_section(
             ),
             sub_line=(
                 f"Latest: {latest_act_row['distance_km']:.2f} km · {latest_act_row['active_kcal']:.0f} active kcal · {latest_act_row['active_min']:.0f}m active"
-                if latest_act_row is not None else "Sync Polar Flow to update daily movement"
+                if latest_act_row is not None else "Sync your smartwatch to update daily movement"
             ),
             spark_vals=step_vals,
             stroke_hex="#3fb950",
@@ -747,7 +747,7 @@ def render_polar_console2_longitudinal_section(
     r2c1, r2c2, r2c3 = st.columns(3, gap="medium")
     with r2c1:
         _render_polar_kpi_card(
-            title="Elixir Wrist Skin Temp",
+            title="Wrist Wrist Skin Temp",
             badge=f"Measured · n={skin_st['n']} sample(s)",
             primary_val=f"{skin_st['latest']:.2f} °C" if skin_st["latest"] is not None else "Awaiting skin temp",
             robust_line=(
@@ -803,11 +803,11 @@ def render_polar_console2_longitudinal_section(
 
     # --- ON-DEMAND INTERACTIVE TIME-SERIES EXPLORER ---
     view_sel = st.radio(
-        "Select longitudinal Polar visualization:",
+        "Select smartwatch trend chart:",
         options=[
             "💓 Continuous HR, Skin Temp & CGM Glucose",
             "🏃 Daily Steps, Active Energy & Cardio Strain",
-            "⚡ Elixir Wrist ECG Waveform (130 Hz) & PTT",
+            "⚡ Wrist ECG Waveform & Pulse Timing",
             "😴 Sleep Stages, ANS Recharge & PG16 Vault Ledger",
         ],
         index=0,
@@ -816,6 +816,7 @@ def render_polar_console2_longitudinal_section(
     )
 
     if view_sel.startswith("💓"):
+        st.markdown("<div style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> How your continuous heart rate and overnight wrist skin temperature line up against your glucose curve across days.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Compare heart-rate rises (exercise, brisk walking, or acute stress) with glucose dips or climbs at the same timestamp to spot how physical exertion or recovery affects your levels.</div></div>", unsafe_allow_html=True)
         st.plotly_chart(
             _build_hr_skin_cgm_figure(hr_df, skin_df, cgm_df, sel_days, target_low, target_high),
             width="stretch",
@@ -824,13 +825,14 @@ def render_polar_console2_longitudinal_section(
         if daily_df.empty:
             st.info("No daily activity or cardio load records available in the selected horizon.")
         else:
+            st.markdown("<div style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> Your day-by-day step volume, active calories burned, and cardiovascular workload.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Taller bars highlight high-activity days (15,000+ steps) — useful context because heavy movement days often increase insulin sensitivity through that evening and overnight.</div></div>", unsafe_allow_html=True)
             st.plotly_chart(_build_daily_activity_strain_figure(daily_df), width="stretch")
     elif view_sel.startswith("⚡"):
         if not ecg_records:
-            st.info("No Elixir wrist ECG recordings found in PostgreSQL yet. Run an ECG test on your Vantage M3 and sync Polar Flow.")
+            st.info("No wrist ECG recordings synced yet. Record a wrist ECG on your smartwatch and sync to view the waveform here.")
         else:
             sel_lbl = st.selectbox(
-                "Stored Elixir Wrist ECG recordings in PostgreSQL 16:",
+                "Recorded smartwatch wrist ECG strips:",
                 options=[r["label"] for r in ecg_records],
                 index=0,
                 key="c2_polar_ecg_select",
@@ -846,9 +848,10 @@ def render_polar_console2_longitudinal_section(
                 if (chosen["ptt_sys_ms"] and chosen["ptt_dia_ms"]) else "—",
             )
             if chosen.get("waveform"):
+                st.markdown("<div style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> A spot wrist electrical heart-rhythm trace (ECG) and beat-to-beat recovery spacing recorded on your smartwatch.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Regularly spaced upright peaks (R-waves) reflect a steady pulse during the spot check. This is an observational wearable trace for personal recovery context, not a diagnostic hospital 12-lead ECG.</div></div>", unsafe_allow_html=True)
                 st.plotly_chart(_build_ecg_waveform_figure(chosen), width="stretch")
                 st.caption(
-                    f"Showing **{len(chosen['waveform']):,} raw Elixir ECG waveform samples** archived in `polar_telemetry_raw` "
+                    f"Showing **{len(chosen['waveform']):,} raw wrist ECG waveform samples** from your connected smartwatch "
                     "(observational personal telemetry strip — not a diagnostic 12-lead clinical ECG)."
                 )
             else:
@@ -856,8 +859,8 @@ def render_polar_console2_longitudinal_section(
     else:
         if sleep_df.empty or "sleep_score" not in sleep_df or sleep_df["sleep_score"].isna().all():
             st.info(
-                "🌙 **Overnight Sleep Plus Stages & Nightly Recharge awaiting Night 1:** Wear your Polar Vantage M3 to sleep tonight "
-                "and open Polar Flow tomorrow morning — Deep, REM, Light sleep stacks and ANS Charge trends will appear here automatically."
+                "🌙 **Overnight Sleep Plus Stages & Nightly Recharge awaiting Night 1:** Wear your connected smartwatch to sleep tonight "
+                "and open smartwatch companion app tomorrow morning — Deep, REM, Light sleep stacks and ANS Charge trends will appear here automatically."
             )
         else:
             sdf = sleep_df.dropna(subset=["sleep_score"]).copy()
@@ -878,8 +881,9 @@ def render_polar_console2_longitudinal_section(
                 font=dict(color="#e6edf3", size=13),
                 margin=dict(l=55, r=35, t=32, b=42),
             )
+            st.markdown("<div style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> How much Deep, REM, and Light sleep you logged each night on your smartwatch.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Compare shorter or fragmented sleep bars against the next morning's glucose — disrupted nights are often associated with stiffer morning insulin resistance.</div></div>", unsafe_allow_html=True)
             st.plotly_chart(sfig, width="stretch")
 
-        st.markdown("##### 🗄️ Permanent PostgreSQL 16 Stream Coverage (`polar_telemetry_raw`)")
-        cov_rows = [{"Polar Stream": k, "Archived Records": v} for k, v in sorted(bundle["stream_counts"].items())]
+        st.markdown("##### 🗄️ Synced Smartwatch Signal Coverage")
+        cov_rows = [{"Smartwatch Signal Stream": k, "Archived Records": v} for k, v in sorted(bundle["stream_counts"].items())]
         st.dataframe(pd.DataFrame(cov_rows), width="stretch", hide_index=True)

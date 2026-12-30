@@ -1104,6 +1104,7 @@ def render_human_centred_workbench_console4(
                 primary_label="Scenario A (hypothetical)" if res_bundle.get("is_compare") else "Simulated trajectory (hypothetical)",
                 compare_label="Scenario B (hypothetical)",
             )
+            st.markdown("<div style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> An educational 'What-If' sandbox showing how different hypothetical carb amounts, digestion speeds, or timing scenarios could bend a simulated glucose curve.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> The curve to the left of <strong>Now (0 min)</strong> is your starting context; the curve(s) to the right compare hypothetical paths against the <strong>green 3.9–10.0 mmol/L target band</strong>. Use this strictly to explore timing concepts — never to calculate real insulin doses.</div></div>", unsafe_allow_html=True)
             st.plotly_chart(sim_fig, width="stretch")
 
             csv_bytes = sdf.to_csv(index=False).encode("utf-8")

@@ -76,7 +76,7 @@ NODE_META: Dict[str, Dict[str, str]] = {
         "compartment": "NOVORAPID_BOLUS_IOB",
         "short_explain": "Recorded NovoRapid doses and model-estimated remaining insulin activity.",
         "why_exists": (
-            "Tracks how much previously logged rapid-acting NovoRapid may still be active along a ~55-minute pharmacokinetic decay curve."
+            "Tracks how much previously logged rapid-acting NovoRapid may still be active along a about 55-minute pharmacokinetic decay curve."
         ),
     },
     "NODE-05": {
@@ -129,13 +129,13 @@ NODE_META: Dict[str, Dict[str, str]] = {
         "why_exists": "Captures ambient Queensland heat effects on subcutaneous insulin absorption.",
     },
     "NODE-13": {
-        "human_name": "Polar Autonomic & HRV Tone",
+        "human_name": "Smartwatch Autonomic & HRV Recovery",
         "compartment": "POLAR_ELIXIR_AUTONOMIC_HRV",
-        "short_explain": "Physical beat-to-beat HRV (RMSSD) and systolic Pulse Transit Time from Polar Vantage M3.",
+        "short_explain": "Physical beat-to-beat HRV (RMSSD) and systolic Pulse Transit Time from connected smartwatch.",
         "why_exists": "Quantifies sympathetic stress vs. vagal recovery driving cortisol/hepatic insulin resistance.",
     },
     "NODE-14": {
-        "human_name": "Polar Sleep & Recovery",
+        "human_name": "Smartwatch Sleep & Recovery",
         "compartment": "POLAR_SLEEP_PLUS_STAGES",
         "short_explain": "Overnight Sleep Plus Stages score and Deep/REM restorative sleep architecture.",
         "why_exists": "Modulates next-morning Dawn Phenomenon hepatic sensitivity.",
@@ -143,7 +143,7 @@ NODE_META: Dict[str, Dict[str, str]] = {
     "NODE-15": {
         "human_name": "Elixir Skin Temp & Perfusion",
         "compartment": "POLAR_ELIXIR_SKIN_THERMAL",
-        "short_explain": "Direct distal wrist skin temperature and SpO2 from Polar Vantage M3 Elixir biosensing.",
+        "short_explain": "Direct distal wrist skin temperature and SpO2 from connected smartwatch biosensing.",
         "why_exists": "Scales NovoRapid subcutaneous absorption and sensor microvascular perfusion from measured body skin warmth.",
     },
     "NODE-08": {
@@ -159,7 +159,7 @@ NODE_META: Dict[str, Dict[str, str]] = {
 # Stage 5 — Plain-English Edge Translations & Epistemic ValidationBasis
 EDGE_TRANSLATIONS: Dict[str, Dict[str, str]] = {
     "Capillary_To_ISF_Fick_Diffusion": {
-        "plain": "How the model represents glucose movement between blood and interstitial sensor fluid (~8-minute diffusion lag).",
+        "plain": "How the model represents glucose movement between blood and interstitial sensor fluid (about 8-minute diffusion lag).",
         "polarity_plain": "Diffusive transfer (blood changes propagate into sensor fluid over several minutes)",
         "epistemic_basis": "Modelled biophysical approximation (first-order Fick diffusion equation; individual lag varies)",
     },
@@ -191,12 +191,12 @@ EDGE_TRANSLATIONS: Dict[str, Dict[str, str]] = {
     "Adrenergic_Hypoglycemia_HR_HRV_Response": {
         "plain": "How wearable physiological signals (heart rate and HRV) are compared against blood-glucose patterns.",
         "polarity_plain": "Contextual association (wearable signals alone cannot confirm or rule out low glucose)",
-        "epistemic_basis": "Physical wearable telemetry (Polar Vantage M3 optical HR, steps & TRIMP cardio load via AccessLink v3)",
+        "epistemic_basis": "Physical wearable telemetry (connected smartwatch optical HR, steps & TRIMP cardio load via AccessLink v3)",
     },
     "Exercise_MET_NonInsulin_GLUT4_Uptake": {
         "plain": "How physical movement and activity intensity (METs) are represented in the blood-glucose model.",
         "polarity_plain": "Activity-linked modelled influence (currently inactive/baseline under simulated wearable input)",
-        "epistemic_basis": "Physical activity & muscular GLUT-4 demand driven by Polar Vantage M3 continuous HR & step telemetry",
+        "epistemic_basis": "Physical activity & muscular GLUT-4 demand driven by connected smartwatch continuous HR & step telemetry",
     },
     "Hepatic_Dawn_Cortisol_GH_Gluconeogenesis": {
         "plain": "How time-of-day body-clock rhythms (such as early-morning liver glucose release) are represented in the model.",
@@ -563,7 +563,7 @@ def build_and_audit_console3_snapshot(
     toujeo_r = float(local_scope.get("toujeo_r") or local_scope.get("toujeo_rate") or 0.43)
     levemir_r = float(local_scope.get("levemir_r") or local_scope.get("levemir_rate") or 0.03)
 
-    # Deconvolved Blood Glucose Model (NODE-02): preserve upstream value or Fick ~8-9.5m lead deconvolution
+    # Deconvolved Blood Glucose Model (NODE-02): preserve upstream value or Fick about 8-9.5m lead deconvolution
     plasma_deconv: Optional[float] = None
     for pk_bg in ("plasma_bg_mmol", "deconv_bg_mmol", "node02_bg"):
         if local_scope.get(pk_bg) is not None:
@@ -649,7 +649,7 @@ def build_and_audit_console3_snapshot(
         numeric_value=plasma_deconv,
         unit="mmol/L (est.)",
         provenance=PROVENANCE_CATALOG["MODEL_ESTIMATE"],
-        secondary_provenance_note="Calculated from NODE-01 sensor reading + rate of change (~8.5 min Fick diffusion lead); not a fingerstick blood measurement.",
+        secondary_provenance_note="Calculated from NODE-01 sensor reading + rate of change (about 8.5 min Fick diffusion lead); not a fingerstick blood measurement.",
         data_source_label="Physion Fick Vascular Deconvolution Engine",
         timestamp_str=cgm_time_str,
         freshness_str=cgm_fresh_lbl,
@@ -1074,7 +1074,7 @@ def build_and_audit_console3_snapshot(
         contributing_sources.append("your configured Toujeo/Levemir background schedule")
 
         src_list_str = ", ".join(contributing_sources[:-1]) + f" and {contributing_sources[-1]}"
-        sim_caveat = " Wearable heart-rate, HRV, and skin-temperature inputs are synced from your Polar Vantage M3 as observational context." if is_w_sim else ""
+        sim_caveat = " Wearable heart-rate, HRV, and skin-temperature inputs are synced from your connected smartwatch as observational context." if is_w_sim else ""
 
         if window_turning_down:
             # Matches the user's exact 12.60 mmol/L, RoC -0.167/min, 13.26 U NovoRapid IOB, 0.230 g/min carb screenshot!
@@ -1085,7 +1085,7 @@ def build_and_audit_console3_snapshot(
             phys_cat = "AFTER-MEAL ELEVATION NOW TURNING DOWNWARD WITH ACTIVE INSULIN"
             phys_paras = [
                 f"**Sensor & Blood-Model Dynamics:** Your physical sensor reads **{g_now:.1f} mmol/L** and is **{move_phrase}**. "
-                f"Accounting for the ~8-minute interstitial fluid lag, the Blood Glucose Model (`NODE-02`) estimates blood dynamics leading downward around **{plasma_deconv:.1f} mmol/L**.",
+                f"Accounting for the about 8-minute interstitial fluid lag, the Blood Glucose Model (`NODE-02`) estimates blood dynamics leading downward around **{plasma_deconv:.1f} mmol/L**.",
                 f"**Food vs. Insulin Interaction:** The graph shows both estimated carbohydrate absorption (**{carb_gm:.2f} g/min** from logged food) "
                 f"and estimated active NovoRapid (**{auth_novo_u:.2f} U** from recorded doses, alongside **{toujeo_r + levemir_r:.2f} U/hr** scheduled background insulin) interacting at the central blood-glucose hub.",
                 "**Why the 30-Minute Label Still Says After-Meal Rise:** The Sequence-STGNN evaluates the full last 30 minutes of elevated readings (`Possible after-meal glucose rise`), "
@@ -1307,8 +1307,8 @@ EXTENDED_LAYOUT_XY: Dict[str, Tuple[float, float]] = {
     "NODE-10": (0.90, 0.84),  # Sensor Filament & Compression QA
     "NODE-11": (0.48, 0.20),  # Net Kinematic Force & Braking
     "NODE-12": (0.26, 0.88),
-    "NODE-13": (0.28, 0.14),  # Polar Autonomic & HRV Tone (bottom left-center, clear of Levemir & Kinematics)
-    "NODE-14": (0.78, 0.66),  # Polar Sleep & Recovery (open right-mid pocket, clear of top edge & Circadian)
+    "NODE-13": (0.28, 0.14),  # Smartwatch Autonomic & HRV Recovery (bottom left-center, clear of Levemir & Kinematics)
+    "NODE-14": (0.78, 0.66),  # Smartwatch Sleep & Recovery (open right-mid pocket, clear of top edge & Circadian)
     "NODE-15": (0.26, 0.48),  # Elixir Skin Temp & Perfusion (mid left-center, clear of Insulin stack)
 }
 
@@ -1327,9 +1327,9 @@ NODE_LAYOUT_3D: Dict[str, Tuple[float, float, float]] = {
     "NODE-10": ( 1.45,  1.30, -1.80),  # Sensor Filament Wear & Jerk Compression QA
     "NODE-07": ( 0.65, -1.30, -1.80),  # Wearable Stream (Explicitly marked SIMULATED)
     "NODE-12": (-0.95,  1.45,  1.80),
-    "NODE-13": (-1.75, -1.35, -1.80),  # Polar Autonomic & HRV Tone (Bottom Autonomic Layer)
-    "NODE-14": ( 1.85,  1.35,  1.80),  # Polar Sleep & Circadian Recovery (Top Endocrine/Circadian Layer)
-    "NODE-15": (-1.85,  0.15, -1.80),  # Polar Elixir Skin Temp & Perfusion (Bottom Biosensor Layer)
+    "NODE-13": (-1.75, -1.35, -1.80),  # Smartwatch Autonomic & HRV Recovery (Bottom Autonomic Layer)
+    "NODE-14": ( 1.85,  1.35,  1.80),  # Smartwatch Sleep & Circadian Recovery (Top Endocrine/Circadian Layer)
+    "NODE-15": (-1.85,  0.15, -1.80),  # Smartwatch Wrist Skin Temp & Perfusion (Bottom Biosensor Layer)
 }
 
 # Characteristic physiological lag (minutes) from physiology_topology.py
@@ -1649,7 +1649,7 @@ def _compute_grounded_extended_physics_nodes(
                 return {}
         return {}
 
-    # 1) Upgrade NODE-07 in-place from legacy SIMULATED Fitbit placeholder -> Live Physical Polar Vantage M3 Cardio
+    # 1) Upgrade NODE-07 in-place from legacy SIMULATED Fitbit placeholder -> Live Physical connected smartwatch Cardio
     _p07 = _polar_rows.get("NODE-07") or _polar_rows.get("NODE-12")
     if _p07 and _p07.get("primary_value") is not None:
         _m07 = _p_meta("NODE-07") or _p_meta("NODE-12")
@@ -1662,19 +1662,19 @@ def _compute_grounded_extended_physics_nodes(
         _p07_unit = f"{_p07['unit']}" + (f" · {int(_steps_v):,} steps" if _steps_v is not None else "")
         extra_nodes["NODE-07"] = NodeSnapshot(
             node_id="NODE-07",
-            human_name="Polar Cardio & Muscular Demand",
+            human_name="Smartwatch Heart Rate & Activity",
             compartment="POLAR_VANTAGE_M3_CARDIO",
             primary_value_str=_p07_str,
             numeric_value=_hr_v,
             unit=_p07_unit,
             provenance=PROVENANCE_CATALOG["PHYSICAL_MEASUREMENT"],
-            secondary_provenance_note="Direct optical heart-rate, step count, active expenditure, and TRIMP cardio strain from Polar Vantage M3.",
-            data_source_label="Polar Vantage M3 (AccessLink v3 Continuous HR & Activity)",
+            secondary_provenance_note="Direct optical heart-rate, step count, active expenditure, and TRIMP cardio strain from connected smartwatch.",
+            data_source_label="Connected Smartwatch (Continuous HR & Activity)",
             timestamp_str=str(_m07.get("latest_hr_time") or _p07.get("updated_utc") or snap.captured_at_str),
-            freshness_str="Synced via Polar Flow",
+            freshness_str="Synced from connected smartwatch",
             is_stale=False,
             is_available=True,
-            short_explanation="Live wrist heart rate, physical step volume, and muscular workload measured by your Polar Vantage M3.",
+            short_explanation="Live wrist heart rate, physical step volume, and muscular workload measured by your connected smartwatch.",
             why_exists="Aerobic muscular contraction increases non-insulin GLUT-4 glucose clearance, while intense anaerobic bursts trigger catecholamine glucose rises.",
             technical_details={
                 "Technical Node ID": "NODE-07 (POLAR_VANTAGE_M3_CARDIO)",
@@ -1689,11 +1689,11 @@ def _compute_grounded_extended_physics_nodes(
             if _e_base.source_id == "NODE-07" or _e_base.target_id == "NODE-07":
                 _e_base.involves_simulated_node = False
                 if _e_base.source_id == "NODE-07":
-                    _e_base.source_human = "Polar Cardio & Muscular Demand"
+                    _e_base.source_human = "Smartwatch Heart Rate & Activity"
                 if _e_base.target_id == "NODE-07":
-                    _e_base.target_human = "Polar Cardio & Muscular Demand"
+                    _e_base.target_human = "Smartwatch Heart Rate & Activity"
 
-    # 2) NODE-13: Polar Autonomic & HRV Tone (RMSSD + Pulse Transit Time + ANS Charge)
+    # 2) NODE-13: Smartwatch Autonomic & HRV Recovery (RMSSD + Pulse Transit Time + ANS Charge)
     _p13 = _polar_rows.get("NODE-13")
     _m13 = _p_meta("NODE-13")
     _hrv_v = float(_p13["primary_value"]) if (_p13 and _p13.get("primary_value") is not None) else None
@@ -1702,7 +1702,7 @@ def _compute_grounded_extended_physics_nodes(
     _br_v = _m13.get("breathing_rate_rpm")
     extra_nodes["NODE-13"] = NodeSnapshot(
         node_id="NODE-13",
-        human_name="Polar Autonomic & HRV Tone",
+        human_name="Smartwatch Autonomic & HRV Recovery",
         compartment="POLAR_ELIXIR_AUTONOMIC_HRV",
         primary_value_str=(
             f"{_hrv_v:.1f} ms RMSSD" + (f" · PTT {_ptt_v:.0f}ms" if _ptt_v else "")
@@ -1711,8 +1711,8 @@ def _compute_grounded_extended_physics_nodes(
         numeric_value=_hrv_v if _hrv_v is not None else 0.0,
         unit="ms RMSSD",
         provenance=PROVENANCE_CATALOG["PHYSICAL_MEASUREMENT"] if _hrv_v is not None else PROVENANCE_CATALOG["SCHEDULED_INFORMATION"],
-        secondary_provenance_note="Measured directly from Polar Vantage M3 Elixir wrist ECG & Nightly Recharge beat-to-beat R-R intervals.",
-        data_source_label="Polar Elixir Wrist ECG & Nightly Recharge API",
+        secondary_provenance_note="Measured directly from connected smartwatch wrist ECG & Nightly Recharge beat-to-beat R-R intervals.",
+        data_source_label="Connected Smartwatch (Wrist ECG & Overnight HRV)",
         timestamp_str=str((_p13 or {}).get("updated_utc") or snap.captured_at_str),
         freshness_str="Physical Elixir measurement" if _hrv_v is not None else "Awaiting baseline",
         is_stale=False,
@@ -1728,7 +1728,7 @@ def _compute_grounded_extended_physics_nodes(
         },
     )
 
-    # 3) NODE-14: Polar Sleep & Circadian Recovery (Sleep Plus Stages)
+    # 3) NODE-14: Smartwatch Sleep & Circadian Recovery (Sleep Plus Stages)
     _p14 = _polar_rows.get("NODE-14")
     _m14 = _p_meta("NODE-14")
     _slp_v = float(_p14["primary_value"]) if (_p14 and _p14.get("primary_value") is not None) else None
@@ -1736,19 +1736,19 @@ def _compute_grounded_extended_physics_nodes(
     _rem_m = _m14.get("rem_sleep_min")
     extra_nodes["NODE-14"] = NodeSnapshot(
         node_id="NODE-14",
-        human_name="Polar Sleep & Recovery",
+        human_name="Smartwatch Sleep & Recovery",
         compartment="POLAR_SLEEP_PLUS_STAGES",
         primary_value_str=f"{_slp_v:.0f}/100" if _slp_v is not None else "Awaiting Night 1",
         numeric_value=_slp_v if _slp_v is not None else 75.0,
         unit="sleep score",
         provenance=PROVENANCE_CATALOG["PHYSICAL_MEASUREMENT"] if _slp_v is not None else PROVENANCE_CATALOG["SCHEDULED_INFORMATION"],
-        secondary_provenance_note="Overnight Sleep Plus Stages architecture (Deep, REM, interruptions) from Polar Vantage M3.",
-        data_source_label="Polar Sleep Plus Stages API (/v3/users/sleep)",
+        secondary_provenance_note="Overnight Sleep Plus Stages architecture (Deep, REM, interruptions) from connected smartwatch.",
+        data_source_label="Connected Smartwatch (Overnight Sleep Stages)",
         timestamp_str=str((_p14 or {}).get("updated_utc") or snap.captured_at_str),
         freshness_str="Overnight sleep sync" if _slp_v is not None else "Pending tonight's sleep",
         is_stale=False,
         is_available=_slp_v is not None,
-        short_explanation="Overnight sleep quality, continuity, and Deep/REM restorative stages tracked by your Polar Vantage M3.",
+        short_explanation="Overnight sleep quality, continuity, and Deep/REM restorative stages tracked by your connected smartwatch.",
         why_exists="Short or fragmented deep sleep increases morning cortisol resistance and amplifies Dawn Phenomenon liver glucose release (NODE-09).",
         technical_details={
             "Technical Node ID": "NODE-14 (POLAR_SLEEP_PLUS_STAGES)",
@@ -1758,7 +1758,7 @@ def _compute_grounded_extended_physics_nodes(
         },
     )
 
-    # 4) NODE-15: Polar Elixir Skin Temperature & Microvascular Perfusion
+    # 4) NODE-15: smartwatch Skin Temperature & Microvascular Perfusion
     _p15 = _polar_rows.get("NODE-15")
     _m15 = _p_meta("NODE-15")
     _sk_v = float(_p15["primary_value"]) if (_p15 and _p15.get("primary_value") is not None) else None
@@ -1776,8 +1776,8 @@ def _compute_grounded_extended_physics_nodes(
         numeric_value=_sk_vf,
         unit="skin PK",
         provenance=PROVENANCE_CATALOG["PHYSICAL_MEASUREMENT"] if _sk_v is not None else PROVENANCE_CATALOG["SCHEDULED_INFORMATION"],
-        secondary_provenance_note="Direct distal wrist cutaneous temperature from Polar Vantage M3 Elixir thermal sensor modulating NovoRapid PK.",
-        data_source_label="Polar Elixir Biosensing (/v3/users/biosensing/bodytemperature)",
+        secondary_provenance_note="Direct distal wrist cutaneous temperature from connected smartwatch thermal sensor modulating NovoRapid PK.",
+        data_source_label="Connected Smartwatch (Wrist Skin Temperature)",
         timestamp_str=str((_p15 or {}).get("updated_utc") or snap.captured_at_str),
         freshness_str="Live Elixir skin sensor" if _sk_v is not None else "Pending sync",
         is_stale=False,
@@ -1797,7 +1797,7 @@ def _compute_grounded_extended_physics_nodes(
         EdgeSnapshot(
             source_id="NODE-13",
             target_id="NODE-09",
-            source_human="Polar Autonomic & HRV Tone",
+            source_human="Smartwatch Autonomic & HRV Recovery",
             target_human="Hepatic Glucose Output",
             mechanism_tech="Sympathetic_Autonomic_Hepatic_Glycogenolysis",
             plain_description="Autonomic stress / suppressed HRV modulates sympathetic catecholamine & cortisol drive on liver glucose output.",
@@ -1805,13 +1805,13 @@ def _compute_grounded_extended_physics_nodes(
             polarity_plain="Autonomic stress-to-liver modulation",
             dynamic_weight=0.82,
             attribution_score=None,
-            epistemic_basis="Physical Polar Elixir HRV & PTT telemetry",
+            epistemic_basis="Smartwatch physical HRV & pulse-timing telemetry",
             involves_simulated_node=(_hrv_v is None),
         ),
         EdgeSnapshot(
             source_id="NODE-14",
             target_id="NODE-09",
-            source_human="Polar Sleep & Recovery",
+            source_human="Smartwatch Sleep & Recovery",
             target_human="Hepatic Glucose Output",
             mechanism_tech="Sleep_Architecture_Dawn_Insulin_Resistance_Gating",
             plain_description="Overnight sleep depth and continuity modulate next-morning Dawn Phenomenon hepatic insulin resistance.",
@@ -1819,7 +1819,7 @@ def _compute_grounded_extended_physics_nodes(
             polarity_plain="Restorative sleep sensitivity gating",
             dynamic_weight=0.72,
             attribution_score=None,
-            epistemic_basis="Polar Sleep Plus Stages architecture",
+            epistemic_basis="Smartwatch overnight sleep-stage tracking",
             involves_simulated_node=(_slp_v is None),
         ),
         EdgeSnapshot(
@@ -1833,7 +1833,7 @@ def _compute_grounded_extended_physics_nodes(
             polarity_plain="Direct skin-temperature PK scaling",
             dynamic_weight=round(0.85 * _sk_vf, 2),
             attribution_score=None,
-            epistemic_basis="Physical Polar Elixir distal skin thermometry",
+            epistemic_basis="Smartwatch wrist skin-temperature telemetry",
             involves_simulated_node=(_sk_v is None),
         ),
         EdgeSnapshot(
@@ -1847,7 +1847,7 @@ def _compute_grounded_extended_physics_nodes(
             polarity_plain="Cutaneous sensor perfusion coupling",
             dynamic_weight=round(0.70 * _sk_vf, 2),
             attribution_score=None,
-            epistemic_basis="Physical Polar Elixir distal skin thermometry",
+            epistemic_basis="Smartwatch wrist skin-temperature telemetry",
             involves_simulated_node=(_sk_v is None),
         ),
     ])
@@ -2160,7 +2160,7 @@ def _build_3d_spatiotemporal_tensor_figure(
                 z_v = raw_v
                 v_str = f"{raw_v:.2f} mmol/L"
             elif nid == "NODE-02":
-                # Deconvolved plasma leads ISF by ~8m
+                # Deconvolved plasma leads ISF by about 8m
                 lead_g = g_hist[min(0, t_m + 10)] if t_m < 0 else float(snap.nodes["NODE-02"].numeric_value or g_now)
                 z_v = lead_g
                 v_str = f"{lead_g:.2f} mmol/L (est.)"
@@ -2209,8 +2209,8 @@ def _build_3d_spatiotemporal_tensor_figure(
         (("NODE-04", -20), ("NODE-02", 0),   "#ffa657", "NovoRapid Clearance (-20m → Now Plasma)"),
         (("NODE-05", -20), ("NODE-02", 0),   "#a371f7", "Basal Hepatic Clamp (-20m → Now Plasma)"),
         (("NODE-08", -20), ("NODE-02", 0),   "#39c5cf", "Circadian Modulation (-20m → Now Plasma)"),
-        (("NODE-02", -20), ("NODE-01", -10), "#d2a8ff", "Fick ~8m ISF Diffusion (-20m → -10m Sensor)"),
-        (("NODE-02", -10), ("NODE-01", 0),   "#d2a8ff", "Fick ~8m ISF Diffusion (-10m → Now Sensor)"),
+        (("NODE-02", -20), ("NODE-01", -10), "#d2a8ff", "Fick about 8m ISF Diffusion (-20m → -10m Sensor)"),
+        (("NODE-02", -10), ("NODE-01", 0),   "#d2a8ff", "Fick about 8m ISF Diffusion (-10m → Now Sensor)"),
     ]
     for k_src, k_dst, col_tc, desc_tc in temporal_couplings:
         if k_src in coords_lookup and k_dst in coords_lookup:
@@ -2533,7 +2533,7 @@ def render_human_centred_graph_console3(
     reliability_badge = (
         "⚠️ Data Conflict Flagged"
         if snap.has_unresolved_conflict
-        else ("🕒 Sensor Reading Delayed" if snap.nodes["NODE-01"].is_stale else ("🟢 Synchronized Snapshot (Wearable Simulated)" if "SIMULATED" in str(snap.nodes["NODE-07"].provenance.label).upper() else "🟢 Synchronized Snapshot (Polar Vantage M3 Live)"))
+        else ("🕒 Sensor Reading Delayed" if snap.nodes["NODE-01"].is_stale else ("🟢 Synchronized Snapshot (Wearable Simulated)" if "SIMULATED" in str(snap.nodes["NODE-07"].provenance.label).upper() else "🟢 Synchronized Snapshot (connected smartwatch Live)"))
     )
     st.markdown(
         f"""
@@ -2630,7 +2630,7 @@ def render_human_centred_graph_console3(
     _tcol1, _tcol2 = st.columns([1.8, 1.4])
     with _tcol1:
         _use_11node = st.toggle(
-            "🧬 Expand Grounded Physics Sub-Nodes (15-Node Topology: +Hepatic, +Filament/Jerk QA, +Kinematic Braking, +Thermal & Polar Vantage M3 Elixir Nodes)",
+            "🧬 Expand Grounded Physics Sub-Nodes (15-Node Topology: +Hepatic, +Filament/Jerk QA, +Kinematic Braking, +Thermal & Smartwatch Vantage M3 Elixir Nodes)",
             value=True,
             key="c3_toggle_11node_physics",
         )
@@ -2705,6 +2705,7 @@ def render_human_centred_graph_console3(
             key="c3_lazy_topology_view_radio",
         )
         if _chosen_c3 == _c3_views[0]:
+            st.markdown("<div style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> How meals, active insulins, smartwatch signals, and natural sensor lag are pushing or pulling on your glucose right now inside the digital twin.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> <strong>Green arrows/cones</strong> push modelled blood glucose upward (meals, morning hormones); <strong>blue arrows/cones</strong> pull blood glucose downward (rapid &amp; background insulins, physical activity); <strong>teal arrows</strong> show the about 8-minute diffusion bridge into your arm sensor. Thicker lines mean a stronger active influence right now.</div></div>", unsafe_allow_html=True)
             st.plotly_chart(
                 _cached_c3_3d_anat_fig(f"{_c3_fp}|{sel_node}", _active_nodes_map, _active_edges_list, sel_node),
                 width="stretch",
@@ -2716,6 +2717,7 @@ def render_human_centred_graph_console3(
                 "bottom plane (`Z=-1.8`) holds your physical FreeStyle Libre 2 Plus sensor and filament/jerk QA."
             )
         elif _chosen_c3 == _c3_views[1]:
+            st.markdown("<div style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> How past events over the last 30 minutes ripple forward in time to shape your 15-, 30-, and 60-minute glucose predictions.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Read from <strong>left (-30 min)</strong> through <strong>Now</strong> to <strong>right (+60 min)</strong>. Dotted diagonal links trace how earlier meal digestion and rapid insulin flow into blood glucose first, then appear on your sensor several minutes later.</div></div>", unsafe_allow_html=True)
             st.plotly_chart(
                 _cached_c3_3d_tensor_fig(_c3_fp, snap, cgm_df, gnn_pred),
                 width="stretch",
@@ -2723,11 +2725,12 @@ def render_human_centred_graph_console3(
             )
             st.caption(
                 "**Unrolled STGNN Sequence (`[T=30m × N × F]`):** Dotted diagonal 3D connectors trace lagged causal message-passing across time "
-                "(e.g., Meal/NovoRapid activity at `-30m`/`-20m` driving Plasma BG at `-10m`/`Now`, diffusing across the ~8-min Fick lag into your CGM sensor and `+15m/+30m/+60m` STGNN forecast)."
+                "(e.g., Meal/NovoRapid activity at `-30m`/`-20m` driving Plasma BG at `-10m`/`Now`, diffusing across the about 8-min Fick lag into your CGM sensor and `+15m/+30m/+60m` STGNN forecast)."
             )
         else:
             _snap_2d = GraphSystemSnapshot(**{**snap.__dict__, "nodes": _active_nodes_map, "edges": _active_edges_list})
             graph_fig = _cached_c3_2d_fig(f"{_c3_fp}|{sel_node}", _snap_2d, sel_node)
+            st.markdown("<div style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> A flat 2D map of every active body and device signal feeding your personal glucose model.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Click or select any node to inspect its live reading and confidence. <strong>Green connectors</strong> indicate upward glucose pressure, <strong>blue connectors</strong> indicate downward insulin/activity pull, and <strong>dashed connectors</strong> indicate observational smartwatch context.</div></div>", unsafe_allow_html=True)
             st.plotly_chart(
                 graph_fig,
                 width="stretch",
@@ -2856,7 +2859,7 @@ def render_human_centred_graph_console3(
             n7.timestamp_str,
             f"{n7.provenance.icon} {n7.provenance.label}",
             "Provides live wrist heart-rate and activity context in the 15-node physiological graph.",
-            ("CRITICAL LIMITATION: Currently generated by a digital-twin simulator (not a real watch) and can never establish or rule out hypoglycaemia." if "SIMULATED" in str(n7.provenance.label).upper() else "Observational Polar Vantage M3 optical telemetry — provides autonomic and activity context only and can never establish or rule out hypoglycaemia."),
+            ("CRITICAL LIMITATION: Currently generated by a digital-twin simulator (not a real watch) and can never establish or rule out hypoglycaemia." if "SIMULATED" in str(n7.provenance.label).upper() else "Observational connected smartwatch optical telemetry — provides autonomic and activity context only and can never establish or rule out hypoglycaemia."),
         ),
     ]
     for idx_s, (s_title, s_obs, s_src, s_ts, s_kind, s_why, s_lim) in enumerate(supporting_items):

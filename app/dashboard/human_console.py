@@ -20,7 +20,7 @@ import streamlit as st
 AEST_TZ = ZoneInfo("Australia/Brisbane")
 
 # Validated CGM rate-of-change thresholds in mmol/L/min
-# (Standard CGM conventions: ~0.03 mmol/L/min = ~1.8 mmol/L/hr; 0.06 = 3.6/hr; 0.11 = 6.6/hr)
+# (Standard CGM conventions: about 0.03 mmol/L/min = about 1.8 mmol/L/hr; 0.06 = 3.6/hr; 0.11 = 6.6/hr)
 ROC_SLOW_THRESHOLD = 0.025       # >= 1.5 mmol/L per hour
 ROC_MODERATE_THRESHOLD = 0.060   # >= 3.6 mmol/L per hour
 ROC_RAPID_THRESHOLD = 0.110      # >= 6.6 mmol/L per hour
@@ -268,6 +268,143 @@ def inject_accessible_console_css() -> None:
             font-size: 0.90rem;
             color: #c9d1d9;
             line-height: 1.5;
+        }
+        .hc-snapshot-card {
+            background: #0d1117;
+            border: 1px solid #30363d;
+            border-radius: 16px;
+            padding: 26px 30px;
+            margin-bottom: 20px;
+            box-shadow: 0 6px 22px rgba(0, 0, 0, 0.32);
+            color: #e6edf3;
+        }
+        .hc-snap-title {
+            font-size: 1.45rem;
+            font-weight: 700;
+            color: #ffffff;
+            margin-bottom: 2px;
+        }
+        .hc-snap-sub {
+            font-size: 0.95rem;
+            color: #8b949e;
+            margin-bottom: 18px;
+        }
+        .hc-snap-sec {
+            border-top: 1px solid #21262d;
+            padding: 18px 0;
+        }
+        .hc-snap-sec:first-of-type {
+            border-top: none;
+            padding-top: 4px;
+        }
+        .hc-snap-sec:last-of-type {
+            padding-bottom: 2px;
+        }
+        .hc-snap-num {
+            font-size: 0.88rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: #f0f6fc;
+            margin-bottom: 10px;
+        }
+        .hc-snap-g-val {
+            font-size: 2.35rem;
+            font-weight: 700;
+            line-height: 1.15;
+            letter-spacing: -0.02em;
+        }
+        .hc-snap-g-in { color: #3fb950; }
+        .hc-snap-g-warn { color: #d29922; }
+        .hc-snap-g-low { color: #f85149; }
+        .hc-snap-g-muted { color: #8b949e; }
+        .hc-snap-pill {
+            display: inline-block;
+            padding: 3px 11px;
+            border-radius: 999px;
+            font-size: 0.82rem;
+            font-weight: 600;
+            line-height: 1.4;
+            vertical-align: middle;
+        }
+        .hc-pill-green {
+            background: rgba(46, 160, 67, 0.18);
+            color: #56d364;
+            border: 1px solid rgba(86, 211, 100, 0.35);
+        }
+        .hc-pill-amber {
+            background: rgba(187, 128, 9, 0.20);
+            color: #e3b341;
+            border: 1px solid rgba(227, 179, 65, 0.38);
+        }
+        .hc-pill-orange {
+            background: rgba(219, 109, 40, 0.22);
+            color: #f0883e;
+            border: 1px solid rgba(240, 136, 62, 0.42);
+        }
+        .hc-pill-red {
+            background: rgba(248, 81, 73, 0.22);
+            color: #ff7b72;
+            border: 1px solid rgba(255, 123, 114, 0.45);
+        }
+        .hc-pill-neutral {
+            background: rgba(110, 118, 129, 0.20);
+            color: #c9d1d9;
+            border: 1px solid rgba(139, 148, 158, 0.32);
+        }
+        .hc-snap-row-between {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 12px;
+        }
+        .hc-snap-polar-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 20px 32px;
+            margin-top: 6px;
+        }
+        .hc-snap-metric-lbl {
+            font-size: 0.92rem;
+            color: #8b949e;
+            margin-bottom: 4px;
+        }
+        .hc-snap-metric-val {
+            font-size: 1.45rem;
+            font-weight: 700;
+            color: #ffffff;
+            margin-bottom: 2px;
+        }
+        .hc-snap-metric-sub {
+            font-size: 0.85rem;
+            color: #8b949e;
+            margin-bottom: 7px;
+        }
+        .hc-snap-pred-lbl {
+            font-size: 0.90rem;
+            color: #8b949e;
+            margin-bottom: 3px;
+        }
+        .hc-snap-pred-val {
+            font-size: 1.32rem;
+            font-weight: 700;
+            color: #ffffff;
+        }
+        .hc-snap-pred-band {
+            font-size: 0.84rem;
+            color: #b1bac4;
+            margin-top: 2px;
+        }
+        .hc-snap-footnote {
+            font-size: 0.85rem;
+            color: #8b949e;
+            margin-top: 10px;
+        }
+        .hc-snap-body {
+            font-size: 0.98rem;
+            line-height: 1.58;
+            color: #e6edf3;
         }
         @media (max-width: 768px) {
             .hc-glucose-value { font-size: 3.0rem; }
@@ -580,13 +717,13 @@ def evaluate_human_glucose_status(
         conf_plain = "Prediction unavailable (requires fresh consecutive sensor readings)."
     elif unexpected_forecast:
         pred_plain = (
-            f"Predicted (+30 min): ~{f30_p50:.1f} mmol/L (flagged as an unusual model jump from current {g:.1f} mmol/L — treat with caution)."
+            f"Predicted (+30 min): about {f30_p50:.1f} mmol/L (flagged as an unusual model jump from current {g:.1f} mmol/L — treat with caution)."
         )
         conf_plain = "Low confidence — predicted change is unusually steep; rely on actual sensor readings."
     else:
         band30 = f" (model uncertainty band {f30_p10:.1f}–{f30_p90:.1f} mmol/L)" if (f30_p10 is not None and f30_p90 is not None) else ""
-        bit60 = f" · Predicted (+60 min): ~{f60_p50:.1f} mmol/L" if f60_p50 is not None else ""
-        pred_plain = f"Predicted (+30 min): ~{f30_p50:.1f} mmol/L{band30}{bit60}."
+        bit60 = f" · Predicted (+60 min): about {f60_p50:.1f} mmol/L" if f60_p50 is not None else ""
+        pred_plain = f"Predicted (+30 min): about {f30_p50:.1f} mmol/L{band30}{bit60}."
         if spread_30 is None:
             conf_plain = "Unquantified model uncertainty (point estimate only — not a clinically validated probability)."
         elif spread_30 < 1.4 and not is_unreliable:
@@ -683,7 +820,7 @@ def evaluate_human_glucose_status(
         act_icon = "👀"
         act_cat = "Monitoring reminder"
         _f30_note = (
-            f" and the exploratory 30-minute forecast is ~{f30_p50:.1f} mmol/L"
+            f" and the exploratory 30-minute forecast is about {f30_p50:.1f} mmol/L"
             if f30_p50 is not None
             else ""
         )
@@ -1446,17 +1583,17 @@ def _enrich_interpretation_with_pk_and_forecast(
 
     if has_active_ins and has_active_carbs:
         plain_pk_sentences.append(
-            f"Rapid-acting insulin from an earlier logged dose may still be working (estimated ~{novo_u:.2f} U remaining) "
-            f"while your body continues absorbing carbohydrates from a logged meal (estimated ~{rem_carbs_g:.0f} g still digesting)."
+            f"Rapid-acting insulin from an earlier logged dose may still be working (estimated about {novo_u:.2f} U remaining) "
+            f"while your body continues absorbing carbohydrates from a logged meal (estimated about {rem_carbs_g:.0f} g still digesting)."
         )
     elif has_active_ins:
         plain_pk_sentences.append(
-            f"Rapid-acting insulin from an earlier logged dose is estimated to still be active (~{novo_u:.2f} U remaining; population model estimate), "
+            f"Rapid-acting insulin from an earlier logged dose is estimated to still be active (about {novo_u:.2f} U remaining; population model estimate), "
             "with little or no logged meal carbohydrate remaining."
         )
     elif has_active_carbs:
         plain_pk_sentences.append(
-            f"Carbohydrates from a recently logged meal are estimated to be absorbing (~{rem_carbs_g:.0f} g remaining), "
+            f"Carbohydrates from a recently logged meal are estimated to be absorbing (about {rem_carbs_g:.0f} g remaining), "
             "with minimal active rapid-acting insulin logged."
         )
 
@@ -1476,7 +1613,7 @@ def _enrich_interpretation_with_pk_and_forecast(
             interp.action_state_icon = "👀"
             interp.action_category_badge = "Monitoring reminder"
             interp.action_why_status = (
-                f"Estimated active rapid insulin (~{novo_u:.2f} U from logs) is present while glucose is {g_now:.1f} mmol/L with minimal logged carbs remaining."
+                f"Estimated active rapid insulin (about {novo_u:.2f} U from logs) is present while glucose is {g_now:.1f} mmol/L with minimal logged carbs remaining."
             )
             interp.action_explanation = (
                 "Remaining rapid-acting insulin from an earlier logged dose may continue pulling glucose downward over the next 60–90 minutes."
@@ -1488,7 +1625,7 @@ def _enrich_interpretation_with_pk_and_forecast(
         interp.action_state_icon = "👀"
         interp.action_category_badge = "Monitoring reminder"
         interp.action_why_status = (
-            f"Substantial rapid-acting insulin is estimated active (~{novo_u:.2f} U from logged doses) while glucose is {g_now:.1f} mmol/L."
+            f"Substantial rapid-acting insulin is estimated active (about {novo_u:.2f} U from logged doses) while glucose is {g_now:.1f} mmol/L."
         )
         interp.action_explanation = (
             "A larger active rapid-acting insulin tail can shift glucose over the next 1–3 hours, even when the current reading appears steady."
@@ -1502,11 +1639,11 @@ def _enrich_interpretation_with_pk_and_forecast(
     tech_list: List[str] = [f"Time-of-day window: {period_label} — {period_phys_note}"]
     if has_active_carbs:
         tech_list.append(
-            f"NODE-03 (Enteric Carb Absorption — Derived estimate): ~{rem_carbs_g:.0f} g remaining ({carb_gm:.2f} g/min appearance rate from logged meals)."
+            f"NODE-03 (Enteric Carb Absorption — Derived estimate): about {rem_carbs_g:.0f} g remaining ({carb_gm:.2f} g/min appearance rate from logged meals)."
         )
     if has_active_ins:
         tech_list.append(
-            f"NODE-04 (NovoRapid PK — Derived estimate): ~{novo_u:.2f} U estimated active IOB from logged bolus events."
+            f"NODE-04 (NovoRapid PK — Derived estimate): about {novo_u:.2f} U estimated active IOB from logged bolus events."
         )
     if interp.forecast_30m_p50 is not None:
         tech_list.append(
@@ -1570,7 +1707,7 @@ def _cached_c1_polar_hr_df(start_iso: str, end_iso: str) -> pd.DataFrame:
 
 
 def _overlay_polar_hr_on_trajectory_fig(fig: go.Figure, hr_df: pd.DataFrame) -> go.Figure:
-    """Adds Polar Vantage M3 5-minute optical Heart Rate onto a cleanly scaled secondary right y-axis."""
+    """Adds connected smartwatch 5-minute optical Heart Rate onto a cleanly scaled secondary right y-axis."""
     fig_out = go.Figure(fig)
     if hr_df is None or hr_df.empty:
         return fig_out
@@ -1590,15 +1727,15 @@ def _overlay_polar_hr_on_trajectory_fig(fig: go.Figure, hr_df: pd.DataFrame) -> 
             y=y_hr,
             yaxis="y2",
             mode="lines",
-            name="⌚ Polar Optical HR (bpm)",
+            name="⌚ Smartwatch Heart Rate (bpm)",
             line=dict(color="rgba(255, 123, 114, 0.78)", width=2.0, shape="spline", smoothing=0.5),
-            hovertemplate="<b>⌚ Polar Heart Rate</b><br>%{x|%I:%M %p}: <b>%{y:.0f} bpm</b><extra></extra>",
+            hovertemplate="<b>⌚ Smartwatch Heart Rate</b><br>%{x|%I:%M %p}: <b>%{y:.0f} bpm</b><extra></extra>",
         )
     )
     fig_out.update_layout(
         margin=dict(l=55, r=62, t=35, b=55),
         yaxis2=dict(
-            title=dict(text="Polar HR (bpm)", font=dict(size=12.5, color="#ffa198")),
+            title=dict(text="Smartwatch HR (bpm)", font=dict(size=12.5, color="#ffa198")),
             tickfont=dict(size=11.5, color="#ffa198"),
             overlaying="y",
             side="right",
@@ -1613,82 +1750,352 @@ def _overlay_polar_hr_on_trajectory_fig(fig: go.Figure, hr_df: pd.DataFrame) -> 
 
 def _render_polar_tailwinds_vs_headwinds_panel(p_intel: Any) -> None:
     """
-    Human-Centred Section 5 Renderer: 'What might be influencing your glucose?'
-    Displays 6 explicit transparency attributes per factor without equating correlation to causation.
+    Human-Centred Smartwatch Context Renderer: 'What might be influencing your glucose?'
+    Uses plain-English scannable cards and adapts cleanly when only one side has active factors.
     """
+    import html as _html
+
+    def _clean_brand(txt: Any) -> str:
+        t = str(txt or "")
+        for a, b in (
+            ("Polar Vantage M3", "connected smartwatch"),
+            ("Polar Sleep Plus Stages", "smartwatch sleep tracking"),
+            ("Polar Flow", "connected smartwatch"),
+            ("Polar Elixir", "smartwatch biosensor"),
+            ("Polar ", "smartwatch "),
+        ):
+            t = t.replace(a, b)
+        return _html.escape(t)
+
     st.markdown(
         '<div class="hc-section-heading">What might be influencing your glucose?</div>',
         unsafe_allow_html=True,
     )
     if not getattr(p_intel, "is_connected", False):
         st.info(
-            "⌚ **Wearable physiological signals currently unavailable:** No synced Polar Vantage M3 heart-rate, activity, "
-            "HRV, sleep, or skin-temperature readings were found. Glucose tracking continues normally without wearable context."
+            "⌚ **Smartwatch signals currently unavailable:** No synced smartwatch heart-rate, activity, "
+            "HRV, sleep, or wrist-temperature readings were found. Glucose tracking continues normally without wearable context."
         )
         return
 
     st.markdown(
-        f'<div class="hc-section-subtitle">'
-        f'Observational signals from your Polar Vantage M3 (<strong>{p_intel.summary_pill}</strong>). '
-        f'These measurements represent <em>possible influences and associations</em>, not proven causes of glucose change.'
+        f'<div class="hc-section-subtitle" style="font-size:0.98rem; line-height:1.55; color:#c9d1d9; margin-bottom:14px;">'
+        f'Live context from your connected smartwatch (<strong style="color:#f0f6fc;">{_clean_brand(p_intel.summary_pill)}</strong>). '
+        f'<strong>How to read this section:</strong> These cards highlight daily movement, sleep, or recovery patterns happening alongside your glucose. '
+        f'They are <em>helpful background clues</em>, not proven causes of a rise or drop.'
         f'</div>',
         unsafe_allow_html=True,
     )
 
-    def _draw_factor_card(f_item: Any, icon_prefix: str) -> None:
+    def _draw_readable_factor_card(f_item: Any, icon_prefix: str, accent_border: str, badge_bg: str, badge_fg: str, badge_txt: str) -> None:
+        card_html = (
+            f'<div class="hc-factor-card" style="border-left:4px solid {accent_border}; padding:18px 20px; margin-bottom:14px;">'
+            f'<div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">'
+            f'<div style="font-weight:700; font-size:1.08rem; color:#ffffff;">{icon_prefix} {_clean_brand(f_item.title)}</div>'
+            f'<span style="background:{badge_bg}; color:{badge_fg}; border:1px solid {accent_border}; border-radius:999px; padding:2px 10px; font-size:0.80rem; font-weight:600;">{badge_txt}</span>'
+            f'</div>'
+            f'<div style="font-size:0.98rem; line-height:1.58; color:#e6edf3; margin-bottom:14px;">{_clean_brand(f_item.explanation)}</div>'
+            f'<div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:10px; background:rgba(255,255,255,0.03); border:1px solid #30363d; border-radius:10px; padding:12px 14px; font-size:0.90rem; line-height:1.45;">'
+            f'<div><div style="color:#8b949e; font-size:0.80rem; text-transform:uppercase; font-weight:600; margin-bottom:2px;">Smartwatch reading</div><div style="color:#ffffff; font-weight:600;">{_clean_brand(f_item.actual_value_str)}</div></div>'
+            f'<div><div style="color:#8b949e; font-size:0.80rem; text-transform:uppercase; font-weight:600; margin-bottom:2px;">Compared with usual</div><div style="color:#e6edf3;">{_clean_brand(f_item.baseline_status)}</div></div>'
+            f'<div><div style="color:#8b949e; font-size:0.80rem; text-transform:uppercase; font-weight:600; margin-bottom:2px;">Source &amp; confidence</div><div style="color:#c9d1d9;">{_clean_brand(f_item.reliability_status)} · {_clean_brand(f_item.evidence_level)}</div></div>'
+            f'</div>'
+            f'</div>'
+        )
+        st.markdown(card_html, unsafe_allow_html=True)
+
+    sup_list = getattr(p_intel, "supportive_factors", None) or getattr(p_intel, "tailwinds", [])
+    mon_list = getattr(p_intel, "monitoring_factors", None) or getattr(p_intel, "headwinds", [])
+
+    if not sup_list and mon_list:
         st.markdown(
-            f"""
-            <div class="hc-factor-card">
-                <div style="font-weight:700; font-size:1.03rem; color:#ffffff; margin-bottom:6px;">
-                    {icon_prefix} {f_item.title}
-                </div>
-                <div style="margin-bottom:8px;">{f_item.explanation}</div>
-                <div class="hc-factor-meta">
-                    <div><strong>Measured / derived value:</strong> {f_item.actual_value_str}</div>
-                    <div><strong>Signal type:</strong> <span class="hc-prov-tag">{f_item.data_category}</span></div>
-                    <div><strong>Personal baseline comparison:</strong> {f_item.baseline_status}</div>
-                    <div><strong>Signal reliability:</strong> {f_item.reliability_status}</div>
-                    <div><strong>Relationship to glucose:</strong> {f_item.evidence_level}</div>
-                </div>
-            </div>
-            """,
+            '<div style="background:rgba(110,118,129,0.12); border:1px solid #30363d; border-radius:10px; padding:10px 14px; margin-bottom:14px; font-size:0.92rem; color:#c9d1d9;">'
+            '✅ <strong>Supportive smartwatch signals:</strong> No standout extra activity or sleep-recovery boost is active right now.'
+            '</div>',
             unsafe_allow_html=True,
         )
+        st.markdown("##### 🔍 Smartwatch factors worth keeping in mind")
+        if len(mon_list) >= 2:
+            cols = st.columns(2, gap="medium")
+            for idx, item in enumerate(mon_list):
+                with cols[idx % 2]:
+                    _draw_readable_factor_card(item, "🔍", "#f0883e", "rgba(219,109,40,0.18)", "#f0883e", "Worth monitoring")
+        else:
+            _draw_readable_factor_card(mon_list[0], "🔍", "#f0883e", "rgba(219,109,40,0.18)", "#f0883e", "Worth monitoring")
+        return
+
+    if sup_list and not mon_list:
+        st.markdown(
+            '<div style="background:rgba(46,160,67,0.14); border:1px solid rgba(126,231,135,0.38); border-radius:10px; padding:10px 14px; margin-bottom:14px; font-size:0.92rem; color:#7ee787;">'
+            '✓ <strong>Factors worth monitoring:</strong> All clear — no elevated heart-rate, active-insulin overlap, HRV strain, or disrupted-sleep flags are active.'
+            '</div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown("##### ✅ Potentially supportive smartwatch factors")
+        if len(sup_list) >= 2:
+            cols = st.columns(2, gap="medium")
+            for idx, item in enumerate(sup_list):
+                with cols[idx % 2]:
+                    _draw_readable_factor_card(item, "✅", "#3fb950", "rgba(46,160,67,0.18)", "#56d364", "Supportive context")
+        else:
+            _draw_readable_factor_card(sup_list[0], "✅", "#3fb950", "rgba(46,160,67,0.18)", "#56d364", "Supportive context")
+        return
 
     col_sup, col_mon = st.columns(2, gap="medium")
     with col_sup:
         st.markdown("##### ✅ Potentially supportive factors")
-        sup_list = getattr(p_intel, "supportive_factors", None) or getattr(p_intel, "tailwinds", [])
-        if sup_list:
-            for item in sup_list:
-                _draw_factor_card(item, "✅")
-        else:
-            st.caption("No distinct supportive wearable activity or sleep recovery signals stand out right now.")
-
+        for item in sup_list:
+            _draw_readable_factor_card(item, "✅", "#3fb950", "rgba(46,160,67,0.18)", "#56d364", "Supportive context")
     with col_mon:
         st.markdown("##### 🔍 Factors worth monitoring")
-        mon_list = getattr(p_intel, "monitoring_factors", None) or getattr(p_intel, "headwinds", [])
         if mon_list:
             for item in mon_list:
-                _draw_factor_card(item, "🔍")
+                _draw_readable_factor_card(item, "🔍", "#f0883e", "rgba(219,109,40,0.18)", "#f0883e", "Worth monitoring")
         else:
-            st.markdown(
-                """
-                <div class="hc-factor-card" style="background: rgba(46, 160, 67, 0.16); border: 1px solid rgba(126, 231, 135, 0.40);">
-                    <div style="font-weight:700; font-size:1.05rem; color:#7ee787; margin-bottom:8px;">
-                        ✓ No wearable issues to flag right now
-                    </div>
-                    <div style="margin-bottom:10px; color:#e6edf3;">
-                        No elevated heart-rate, active-insulin overlap, lower-HRV strain, or disrupted-sleep flags are active in your synced Polar Vantage M3 signals.
-                    </div>
-                    <div class="hc-factor-meta" style="border-top-color: rgba(126, 231, 135, 0.25);">
-                        <div><strong>Status:</strong> <span class="hc-prov-tag" style="background: rgba(46, 160, 67, 0.22); color:#7ee787; border-color:rgba(126,231,135,0.45);">✓ All wearable checks clear</span></div>
-                        <div><strong>Scope:</strong> Observational wearable context only — continue relying on your CGM and symptoms for glucose decisions.</div>
-                    </div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
+            st.caption("✓ No smartwatch factors require extra monitoring right now.")
+
+
+def _render_health_snapshot_overview(
+    interp: GlucoseInterpretation,
+    p_intel: Any,
+    target_low: float,
+    target_high: float,
+) -> None:
+    """Renders the unified 5-section 'Your health snapshot' card in Console 1."""
+    import html as _html
+
+    # --- Section 1: YOUR GLUCOSE RIGHT NOW ---
+    g_display = (
+        f"{interp.glucose_mmol:.1f} mmol/L"
+        if (interp.has_valid_glucose and interp.glucose_mmol is not None)
+        else "— mmol/L"
+    )
+    if interp.range_status_code == "IN_RANGE":
+        g_cls, r_lbl, r_pill = "hc-snap-g-in", "Within range", "hc-pill-green"
+    elif interp.range_status_code == "ABOVE_RANGE":
+        g_cls, r_lbl, r_pill = "hc-snap-g-warn", "Above range", "hc-pill-amber"
+    elif interp.range_status_code == "HIGH":
+        g_cls, r_lbl, r_pill = "hc-snap-g-low", "Markedly elevated", "hc-pill-orange"
+    elif interp.range_status_code == "BELOW_RANGE":
+        g_cls, r_lbl, r_pill = "hc-snap-g-low", "Below range", "hc-pill-red"
+    elif interp.range_status_code == "URGENT_LOW":
+        g_cls, r_lbl, r_pill = "hc-snap-g-low", "Urgent low", "hc-pill-red"
+    else:
+        g_cls, r_lbl, r_pill = "hc-snap-g-muted", "Unavailable", "hc-pill-neutral"
+
+    if interp.roc_mmol_min is not None and np.isfinite(interp.roc_mmol_min) and not interp.is_unreliable_sensor:
+        roc_str = f"{interp.roc_mmol_min*60:+.1f} mmol/L per hour ({interp.roc_mmol_min:+.2f}/min)"
+    else:
+        roc_str = "Rate unavailable"
+
+    arrow_color = (
+        "#f0883e"
+        if interp.direction_arrow in ("↗", "↑", "⇈", "↘", "↓", "⇊")
+        else "#7ee787"
+    )
+    src_line = (
+        f"Source: {'Simulated stream' if interp.data_source_tone == 'simulated' else 'Live CGM measurement'} "
+        f"· {interp.latest_time_str} ({interp.freshness_label})"
+    )
+
+    # --- Section 2: WHERE YOUR GLUCOSE IS HEADING ---
+    if interp.is_unreliable_sensor or interp.forecast_30m_p50 is None:
+        pred30_val = "Paused"
+        pred30_band = "Waiting for fresh readings"
+    else:
+        pred30_val = f"About {interp.forecast_30m_p50:.1f} mmol/L"
+        pred30_band = (
+            f"Likely range: {interp.forecast_30m_p10:.1f}–{interp.forecast_30m_p90:.1f} mmol/L"
+            if (interp.forecast_30m_p10 is not None and interp.forecast_30m_p90 is not None)
+            else "Point estimate"
+        )
+
+    if interp.is_unreliable_sensor or interp.forecast_60m_p50 is None:
+        pred60_val = "Paused"
+        pred60_band = "Waiting for fresh readings"
+    else:
+        pred60_val = f"About {interp.forecast_60m_p50:.1f} mmol/L"
+        pred60_band = (
+            f"Likely range: {interp.forecast_60m_p10:.1f}–{interp.forecast_60m_p90:.1f} mmol/L"
+            if (interp.forecast_60m_p10 is not None and interp.forecast_60m_p90 is not None)
+            else "60-min median estimate"
+        )
+
+    pred_foot = _html.escape(
+        interp.prediction_confidence_plain
+        or "Digital twin estimate, with uncertainty indicated."
+    )
+
+    # --- Section 3: YOUR POLAR SMARTWATCH INSIGHTS ---
+    p_conn = bool(getattr(p_intel, "is_connected", False))
+    steps = getattr(p_intel, "steps_today", None) if p_conn else None
+    sleep_sc = getattr(p_intel, "sleep_score", None) if p_conn else None
+    hrv_ms = getattr(p_intel, "hrv_rmssd_ms", None) if p_conn else None
+    skin_c = getattr(p_intel, "skin_temp_c", None) if p_conn else None
+
+    mon_titles = " ".join(
+        getattr(c, "title", "").lower()
+        for c in (getattr(p_intel, "monitoring_factors", None) or [])
+    )
+
+    if steps is not None:
+        act_val = f"{int(steps):,}"
+        if "high daily activity" in mon_titles:
+            act_pill_cls, act_pill_txt = "hc-pill-orange", "Worth monitoring"
+        elif steps >= 12000:
+            act_pill_cls, act_pill_txt = "hc-pill-green", "High activity"
+        elif steps >= 6500:
+            act_pill_cls, act_pill_txt = "hc-pill-green", "Active day"
+        else:
+            act_pill_cls, act_pill_txt = "hc-pill-neutral", "Light activity"
+    else:
+        act_val, act_pill_cls, act_pill_txt = "—", "hc-pill-neutral", "Unavailable"
+
+    if sleep_sc is not None:
+        slp_val = f"{int(round(sleep_sc))}/100"
+        if sleep_sc < 70:
+            slp_pill_cls, slp_pill_txt = "hc-pill-orange", "Worth monitoring"
+        else:
+            slp_pill_cls, slp_pill_txt = "hc-pill-green", "Restorative"
+    else:
+        slp_val, slp_pill_cls, slp_pill_txt = "—", "hc-pill-neutral", "Not synced"
+
+    if hrv_ms is not None:
+        hrv_val = f"{hrv_ms:.0f} ms"
+        hrv_pill_cls = "hc-pill-orange" if "hrv" in mon_titles else "hc-pill-neutral"
+        hrv_pill_txt = "Worth monitoring" if "hrv" in mon_titles else "Observational"
+    else:
+        hrv_val, hrv_pill_cls, hrv_pill_txt = "—", "hc-pill-neutral", "Observational"
+
+    if skin_c is not None:
+        tmp_val = f"{skin_c:.1f}°C"
+        tmp_pill_cls, tmp_pill_txt = "hc-pill-neutral", "Context signal"
+    else:
+        tmp_val, tmp_pill_cls, tmp_pill_txt = "—", "hc-pill-neutral", "Context signal"
+
+    # --- Section 4: WHAT DOES THIS MEAN TOGETHER? ---
+    polar_notes = []
+    if steps is not None:
+        if "high daily activity" in mon_titles:
+            polar_notes.append(f"high daily physical activity ({int(steps):,} steps, which can heighten insulin sensitivity)")
+        elif steps >= 10000:
+            polar_notes.append(f"elevated physical activity ({int(steps):,} steps)")
+    if sleep_sc is not None and sleep_sc < 70:
+        polar_notes.append(f"shorter or disrupted sleep ({int(round(sleep_sc))}/100)")
+    if hrv_ms is not None and not polar_notes:
+        polar_notes.append(f"HRV recovery telemetry ({hrv_ms:.0f} ms)")
+
+    polar_sentence = ""
+    if p_conn and polar_notes and not getattr(p_intel, "level2_plain_context", ""):
+        polar_sentence = (
+            f" Your smartwatch data also shows {' and '.join(polar_notes)} worth considering alongside your glucose trend."
+        )
+
+    together_p1 = _html.escape(f"{interp.what_this_means_body.strip()}{polar_sentence}")
+    together_p2 = (
+        "These wearable signals provide additional observational context, "
+        "but do not establish that activity, sleep, or recovery directly caused the glucose movement."
+    )
+
+    # --- Section 5: WHAT SHOULD YOU DO NOW? ---
+    ac = interp.action_state_code
+    if ac == "NO_ACTION":
+        act_pill_cls, act_pill_lbl = "hc-pill-green", "All stable"
+    elif ac == "KEEP_AN_EYE":
+        act_pill_cls, act_pill_lbl = "hc-pill-orange", "Keep monitoring"
+    elif ac == "CHANGING_QUICKLY":
+        act_pill_cls, act_pill_lbl = "hc-pill-orange", "Changing quickly"
+    elif ac == "ATTENTION_REQUIRED":
+        act_pill_cls, act_pill_lbl = "hc-pill-red", "Attention needed"
+    else:
+        act_pill_cls, act_pill_lbl = "hc-pill-amber", _html.escape(interp.action_state_heading)
+
+    why_clean = _html.escape(interp.action_why_status.strip())
+    exp_clean = _html.escape(interp.action_explanation.strip())
+    nxt_clean = _html.escape(interp.next_check_guidance.strip())
+
+    _snap_html = (
+        f"""<div class="hc-snapshot-card" role="region" aria-label="Your health snapshot">
+<div class="hc-snap-title">Your health snapshot</div>
+<div class="hc-snap-sub">Live glucose and smartwatch insights · Target range {target_low:.1f}–{target_high:.1f} mmol/L</div>
+<div class="hc-snap-sec">
+<div class="hc-snap-num">1. YOUR GLUCOSE RIGHT NOW</div>
+<div style="display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-bottom:8px;">
+<span class="hc-snap-g-val {g_cls}">{g_display}</span>
+<span class="hc-snap-pill {r_pill}">{r_lbl}</span>
+</div>
+<div class="hc-snap-row-between" style="margin-bottom:6px;">
+<div style="font-size:1.05rem; font-weight:600; color:#ffffff;">
+<span style="color:{arrow_color}; margin-right:6px;">{interp.direction_arrow}</span>{_html.escape(interp.direction_label)}
+</div>
+<div style="font-size:0.98rem; color:#c9d1d9; font-variant-numeric:tabular-nums;">
+{_html.escape(roc_str)}
+</div>
+</div>
+<div class="hc-snap-footnote" style="margin-top:2px;">{_html.escape(src_line)}</div>
+</div>
+<div class="hc-snap-sec">
+<div class="hc-snap-num">2. WHERE YOUR GLUCOSE IS HEADING</div>
+<div class="hc-snap-row-between" style="align-items:flex-start;">
+<div>
+<div class="hc-snap-pred-lbl">30-minute prediction</div>
+<div class="hc-snap-pred-val">{_html.escape(pred30_val)}</div>
+<div class="hc-snap-pred-band">{_html.escape(pred30_band)}</div>
+</div>
+<div style="text-align:right;">
+<div class="hc-snap-pred-lbl">60-minute prediction</div>
+<div class="hc-snap-pred-val">{_html.escape(pred60_val)}</div>
+<div class="hc-snap-pred-band">{_html.escape(pred60_band)}</div>
+</div>
+</div>
+<div class="hc-snap-footnote">Digital twin estimate · {pred_foot}</div>
+</div>
+<div class="hc-snap-sec">
+<div class="hc-snap-num">3. YOUR SMARTWATCH INSIGHTS</div>
+<div class="hc-snap-polar-grid">
+<div>
+<div class="hc-snap-metric-lbl">👣 Activity</div>
+<div class="hc-snap-metric-val">{act_val}</div>
+<div class="hc-snap-metric-sub">Steps today</div>
+<span class="hc-snap-pill {act_pill_cls}">{act_pill_txt}</span>
+</div>
+<div>
+<div class="hc-snap-metric-lbl">🌙 Sleep</div>
+<div class="hc-snap-metric-val">{slp_val}</div>
+<div class="hc-snap-metric-sub">Sleep score</div>
+<span class="hc-snap-pill {slp_pill_cls}">{slp_pill_txt}</span>
+</div>
+<div>
+<div class="hc-snap-metric-lbl">🤍 HRV</div>
+<div class="hc-snap-metric-val">{hrv_val}</div>
+<div class="hc-snap-metric-sub">Recovery indicator</div>
+<span class="hc-snap-pill {hrv_pill_cls}">{hrv_pill_txt}</span>
+</div>
+<div>
+<div class="hc-snap-metric-lbl">🌡️ Wrist temperature</div>
+<div class="hc-snap-metric-val">{tmp_val}</div>
+<div class="hc-snap-metric-sub">Wearable measurement</div>
+<span class="hc-snap-pill {tmp_pill_cls}">{tmp_pill_txt}</span>
+</div>
+</div>
+</div>
+<div class="hc-snap-sec">
+<div class="hc-snap-num">4. WHAT DOES THIS MEAN TOGETHER?</div>
+<div class="hc-snap-body" style="margin-bottom:10px;">{together_p1}</div>
+<div class="hc-snap-body" style="color:#b1bac4; font-size:0.92rem;">{together_p2}</div>
+</div>
+<div class="hc-snap-sec">
+<div class="hc-snap-num">5. WHAT SHOULD YOU DO NOW?</div>
+<div style="margin-bottom:10px;">
+<span class="hc-snap-pill {act_pill_cls}">{act_pill_lbl}</span>
+</div>
+<div class="hc-snap-body" style="margin-bottom:6px;">{why_clean} {exp_clean}</div>
+<div class="hc-snap-body" style="font-weight:600; color:#f0f6fc;">Next check: {nxt_clean}</div>
+<div class="hc-snap-footnote">Observational companion using live sensor &amp; wearable telemetry — never for insulin or carb dosing decisions.</div>
+</div>
+</div>"""
+    )
+    st.markdown(_snap_html, unsafe_allow_html=True)
 
 
 def render_human_centred_console1(
@@ -1861,92 +2268,15 @@ def render_human_centred_console1(
     for w_msg in interp.warnings:
         st.warning(f"⚠️ **Sensor & Data Quality Notice:** {w_msg}")
 
-    g_display = f"{interp.glucose_mmol:.1f}" if (interp.has_valid_glucose and interp.glucose_mmol is not None) else "—"
-    if interp.range_status_code == "IN_RANGE":
-        r_pill_cls, r_pill_icon = "hc-range-pill hc-range-in", "✓"
-    elif interp.range_status_code in ("ABOVE_RANGE", "HIGH"):
-        r_pill_cls, r_pill_icon = "hc-range-pill hc-range-above", "▲"
-    elif interp.range_status_code in ("BELOW_RANGE", "URGENT_LOW"):
-        r_pill_cls, r_pill_icon = "hc-range-pill hc-range-below", "▼"
-    else:
-        r_pill_cls, r_pill_icon = "hc-range-pill hc-range-unknown", "—"
-
-    st.markdown(
-        f"""
-        <div class="hc-hero-card" role="region" aria-label="Current glucose reading">
-            <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px;">
-                <div class="hc-eyebrow">Current Glucose · <span class="hc-prov-tag">Actual sensor measurement</span></div>
-                <div style="font-size:0.88rem; color:#c9d1d9;">Observational companion — not for insulin or carb dosing decisions</div>
-            </div>
-            <div class="hc-glucose-row">
-                <div>
-                    <span class="hc-glucose-value">{g_display}</span>
-                    <span class="hc-glucose-unit">mmol/L</span>
-                </div>
-                <div class="hc-trend-pill" aria-label="Glucose movement direction">
-                    <span>{interp.direction_arrow}</span>
-                    <span>{interp.direction_label}</span>
-                </div>
-            </div>
-            <div>
-                <span class="{r_pill_cls}">{r_pill_icon} {interp.range_sentence}</span>
-            </div>
-            <div class="hc-meta-grid">
-                <div><strong>Rate of change:</strong> {interp.rate_plain_english}</div>
-                <div><strong>Sensor freshness:</strong> {interp.latest_time_str} ({interp.freshness_label})</div>
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
+    _render_health_snapshot_overview(
+        interp=interp,
+        p_intel=_p_intel,
+        target_low=target_low,
+        target_high=target_high,
     )
 
-    # ==========================================================================
-    # LEVEL 2 — PERSONAL GLUCOSE INTERPRETATION & ACTION PANEL
-    # ==========================================================================
-    col_mean, col_act = st.columns([1.05, 0.95], gap="medium")
-    with col_mean:
-        st.markdown(
-            f"""
-            <div class="hc-panel" role="region" aria-label="What does this mean">
-                <div class="hc-eyebrow">What does this mean?</div>
-                <div class="hc-panel-title">{interp.what_this_means_title}</div>
-                <div class="hc-panel-body">{interp.what_this_means_body}</div>
-                <div class="hc-pred-box">
-                    <div style="margin-bottom:4px;">
-                        <strong>Predicted glucose movement</strong> &nbsp;<span class="hc-prov-tag">Model prediction</span>
-                    </div>
-                    <div>{interp.prediction_summary_plain}</div>
-                    <div style="margin-top:6px; font-size:0.90rem; color:#c9d1d9;">
-                        <strong>How confident is the prediction?</strong> {interp.prediction_confidence_plain}
-                    </div>
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    with col_act:
-        st.markdown(
-            f"""
-            <div class="hc-panel hc-action-{interp.action_state_code}" role="region" aria-label="What should I do now">
-                <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
-                    <div class="hc-eyebrow" style="margin-bottom:0;">What should I do now?</div>
-                    <span class="hc-prov-tag">{interp.action_category_badge}</span>
-                </div>
-                <div class="hc-action-badge">{interp.action_state_icon} {interp.action_state_heading}</div>
-                <div class="hc-panel-body">
-                    <div style="margin-bottom:8px;"><strong>Why this status is shown:</strong> {interp.action_why_status}</div>
-                    <div>{interp.action_explanation}</div>
-                </div>
-                <div class="hc-next-check">
-                    <strong>What to monitor next:</strong> {interp.next_check_guidance}
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-    # Simplified Wearable Physiology Section (Correlation-safe, 6 transparency fields per factor)
-    _render_polar_tailwinds_vs_headwinds_panel(_p_intel)
+    with st.expander("⌚ View detailed smartwatch signal context & confidence", expanded=False):
+        _render_polar_tailwinds_vs_headwinds_panel(_p_intel)
 
     # ==========================================================================
     # LEVEL 3 — PROGRESSIVE DISCLOSURE: EXPLORE YOUR PHYSIOLOGICAL INSIGHTS
@@ -1961,13 +2291,7 @@ def render_human_centred_console1(
 
         # 5. REDESIGNED RECENT GLUCOSE GRAPH
         st.markdown('<div class="hc-section-heading">Actual Sensor Glucose & Predicted Trajectory</div>', unsafe_allow_html=True)
-        st.markdown(
-            '<div class="hc-section-subtitle">'
-            "This graph shows your recent glucose readings and the model's estimated short-term trajectory. "
-            "Predictions are estimates, not guaranteed outcomes."
-            "</div>",
-            unsafe_allow_html=True,
-        )
+        st.markdown("<div style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> Where your glucose has actually been over the past few hours, how logged insulin doses line up with climbs or drops, and where the model estimates you are heading over the next 60 minutes.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Stay inside the <strong>green shaded target band (3.9–10.0 mmol/L)</strong>. Follow the <strong>blue dots and green curve</strong> up to the glowing <strong>Now</strong> dot for your real sensor history. To the right of Now, the <strong>purple dotted line</strong> shows the most likely path and the <strong>purple shaded fan</strong> shows uncertainty (a wider fan means less certainty — rely on your live sensor trend). <strong>Amber triangles (▼)</strong> mark logged rapid insulin doses.</div></div>", unsafe_allow_html=True)
 
         _w_col1, _w_col2 = st.columns([2.6, 1.4])
         with _w_col1:
@@ -1981,7 +2305,7 @@ def render_human_centred_console1(
         with _w_col2:
             st.markdown("<div style='height:26px;'></div>", unsafe_allow_html=True)
             _show_polar_hr_overlay = st.checkbox(
-                "⌚ Overlay Polar 5-min Heart Rate (BPM)",
+                "⌚ Overlay Smartwatch 5-min Heart Rate (BPM)",
                 value=False,
                 key="hc_overlay_polar_hr",
             )
@@ -2020,7 +2344,7 @@ def render_human_centred_console1(
             if _hr_df is not None and not _hr_df.empty:
                 fig = _overlay_polar_hr_on_trajectory_fig(fig, _hr_df)
             else:
-                st.caption("⌚ No Polar 5-min Heart Rate samples found in the selected time window.")
+                st.caption("⌚ No smartwatch 5-min heart-rate readings found in the selected time window.")
         st.plotly_chart(fig, width="stretch")
 
         with st.expander("📖 How to read the lines and shaded areas on this graph", expanded=False):
@@ -2174,6 +2498,7 @@ def render_human_centred_console1(
                 yaxis=dict(showticklabels=False),
                 legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0.0, font=dict(size=12.5)),
             )
+            st.markdown("<div style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> The share of today (since midnight) your glucose has spent below, inside, or above your 3.9–10.0 mmol/L target zone.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> A longer <strong>green middle bar</strong> means steadier glucose inside target range today (standard daily goal is 70% or more in green, with less than 4% in red below 3.9 mmol/L).</div></div>", unsafe_allow_html=True)
             st.plotly_chart(bar_fig, width="stretch")
 
         # 7. SIMPLIFIED INSULIN & CARBOHYDRATE ACTIVITY OVERVIEW
@@ -2232,6 +2557,7 @@ def render_human_centred_console1(
             footer_right=f"Now • +1h est: {_pk_spark['carb_plus1h']:.2f} g/m (+2h →)",
         )
 
+        st.markdown("<div style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> How much logged rapid insulin, background long-acting insulin, and meal carbohydrates are estimated to be active in your body right now.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Each mini-curve runs from <strong>4 hours ago</strong> on the left to <strong>2 hours ahead</strong> on the right, with the glowing dot marking <strong>Right Now</strong>. Use this to see whether insulin and meal digestion are still peaking or tapering off (unlogged meals or doses will not appear).</div></div>", unsafe_allow_html=True)
         ic1, ic2, ic3 = st.columns(3)
         with ic1:
             st.markdown(
@@ -2259,7 +2585,7 @@ def render_human_centred_console1(
             )
         with ic3:
             if carb_gm >= 0.01 or rem_carbs_g >= 1.0:
-                carb_desc = f"~{rem_carbs_g:.0f} g still digesting · Today's logged total: {today_carbs_g:.0f} g ({today_meals_n} meal{'s' if today_meals_n != 1 else ''})"
+                carb_desc = f"About {rem_carbs_g:.0f} g still digesting · Today's logged total: {today_carbs_g:.0f} g ({today_meals_n} meal{'s' if today_meals_n != 1 else ''})"
             elif today_meals_n > 0:
                 carb_desc = f"Earlier meals absorbed · Today's logged total: {today_carbs_g:.0f} g ({today_meals_n} meal{'s' if today_meals_n != 1 else ''})"
             else:
@@ -2506,7 +2832,7 @@ def render_human_centred_console1(
                 st.markdown("**Data Provenance & Pipeline Health**")
                 st.markdown(
                     f"- **NODE-01 (`CGM_ISF`):** `{data_origin}` (Freshness: `{interp.freshness_label}`)\n"
-                    f"- **NODE-02 (`PLASMA_BG_DECONV`):** `SCHEDULED_PK` (~8m Fick vascular lag)\n"
+                    f"- **NODE-02 (`PLASMA_BG_DECONV`):** `SCHEDULED_PK` (about 8m Fick vascular lag)\n"
                     f"- **NODE-03..06 (`CARB / 3-INSULIN`):** `SCHEDULED_PK` / Manual Event Logs\n"
                     f"- **NODE-07 (`FITBIT_VERSA_TWIN`):** `SIMULATED` (Digital-twin placeholder)\n" + f"- **NODE-08..11 (`CIRCADIAN / HEPATIC / QA / KINEMATICS`):** `SCHEDULED_PK` / `PHYSICAL` / `MODEL_ESTIMATE`\n"
                     f"- **Database Backend:** Self-Hosted PostgreSQL 16 (TLS · Loopback) · `{len(df_all)}` loaded records"

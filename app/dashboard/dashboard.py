@@ -206,7 +206,7 @@ def render_console1_mrv_summary(
         )
     elif abs(roc_min) >= 0.10 or g_now < 3.9 or g_now > 13.9:
         verify_bullets.append(
-            f"**Fick Lag Verification:** Elevated velocity (`{roc_min:+.3f}/min`) or out-of-range reading amplifies the ~8-min vascular-to-ISF lag (NODE-02→NODE-01) — verify with a capillary BGL reading before acting on point values."
+            f"**Fick Lag Verification:** Elevated velocity (`{roc_min:+.3f}/min`) or out-of-range reading amplifies the about 8-min vascular-to-ISF lag (NODE-02→NODE-01) — verify with a capillary BGL reading before acting on point values."
         )
     else:
         verify_bullets.append(
@@ -782,20 +782,20 @@ with st.sidebar.expander("⚙️ Watch Sync, Backups & Data Source", expanded=Fa
     _age_m = _vh.get("minutes_since_last_sync")
     if _vh.get("is_healthy"):
         st.caption(
-            f"⌚ **Polar Vantage M3:** Active · `{_vh['total_vault_rows']:,}` rows · synced `{_age_m:.0f}m ago`"
+            f"⌚ **Connected Smartwatch:** Active · `{_vh['total_vault_rows']:,}` rows · synced `{_age_m:.0f}m ago`"
         )
     elif _age_m is not None:
-        st.warning(f"⌚ Polar sync was {_age_m:.0f}m ago (>6h).")
+        st.warning(f"⌚ Smartwatch sync was {_age_m:.0f}m ago (>6h).")
     else:
-        st.caption("⌚ Polar Vantage M3 archive initializing...")
+        st.caption("⌚ Smartwatch archive initializing...")
 
-    if st.button("🔄 Sync Polar Watch (27-Day Buffer)", width="stretch", key="sb_btn_polar_sync"):
+    if st.button("🔄 Sync Smartwatch (27-Day Buffer)", width="stretch", key="sb_btn_polar_sync"):
         _p_res = sync_polar_vantage_m3(days_back=27, trigger_source="SIDEBAR_MANUAL")
         if _p_res.get("status") == "ok":
-            st.success(f"Synced {_p_res.get('upserted_rows', 0)} Polar records ({_p_res.get('total_vault_rows', 0):,} total).")
+            st.success(f"Synced {_p_res.get('upserted_rows', 0)} smartwatch records ({_p_res.get('total_vault_rows', 0):,} total).")
             st.rerun()
         else:
-            st.warning(_p_res.get("message", "Polar sync returned a warning."))
+            st.warning(_p_res.get("message", "Smartwatch sync returned a warning."))
 
     st.divider()
     st.caption(
@@ -831,10 +831,10 @@ with st.sidebar.expander("⚙️ Watch Sync, Backups & Data Source", expanded=Fa
 
     _p_nodes = load_polar_nodes_snapshot()
     if _p_nodes:
-        with st.popover("⌚ View Latest Polar Watch Channels"):
+        with st.popover("⌚ View Latest Smartwatch Channels"):
             for _pn in _p_nodes:
                 _pv_str = f"{_pn['primary_value']:.1f} {_pn['unit']}" if _pn["primary_value"] is not None else "Awaiting first sleep/test"
-                st.caption(f"**{_pn['node_name']}**: `{_pv_str}`")
+                st.caption(f"**{str(_pn['node_name']).replace('Polar ', 'Smartwatch ')}**: `{_pv_str}`")
 
 
 st.caption(
