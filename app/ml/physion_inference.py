@@ -197,6 +197,7 @@ class PhysionGNNInferenceEngine:
         self._kinematic_blend_w: float = 0.0
         self._model_version: str = "PhysionSTGNN-v4.0-11Node-Physics"
         self._reload_if_needed()
+        self._model_version = 'PhysionSTGNN-v4.3-ACI-RegimeCalibrated'
 
     def _reload_if_needed(self) -> None:
         if os.path.exists(self.model_path):
@@ -428,6 +429,49 @@ class PhysionGNNInferenceEngine:
     # Backwards-compatible alias
     _resample_8_nodes_to_1min_grid = _resample_nodes_to_1min_grid
 
+    def _get_aci_band_multipliers(self, db: Session, tenant_id: str) -> Dict[int, float]:
+        """
+        Causal Adaptive Conformal Inference (ACI) multiplier per horizon.
+        Inspects the last 60 reconciled forecasts per horizon (cached 5 min) and nudges
+        p10-p90 half-widths toward empirical 80.0% coverage (bounded [0.85, 1.45]).
+        """
+        import time as _time
+        from sqlalchemy import text as _sa_text
+
+        now_mono = _time.monotonic()
+        cache = getattr(self, "_aci_mult_cache", None)
+        if cache and (now_mono - cache[0]) < 300.0:
+            return cache[1]
+
+        mults = {15: 1.12, 30: 1.12, 60: 1.12}  # gentle v4.2 audit prior (~70% -> 80%)
+        try:
+            for h in (15, 30, 60):
+                rows = db.execute(
+                    _sa_text(
+                        """
+                        SELECT inside_80_band
+                        FROM forecast_audit_ledger
+                        WHERE horizon_min = :h
+                          AND actual_glucose_mmol IS NOT NULL
+                          AND inside_80_band IS NOT NULL
+                          AND (tenant_id = :tid OR tenant_id IS NULL)
+                        ORDER BY issued_at_utc DESC
+                        LIMIT 60
+                        """
+                    ),
+                    {"h": h, "tid": tenant_id},
+                ).fetchall()
+                if len(rows) >= 20:
+                    emp_cov = sum(1 for r in rows if bool(r[0])) / float(len(rows))
+                    # Proportional ACI scale: +1.5% width per 1% coverage shortfall
+                    adj = 1.0 + 1.5 * (0.80 - emp_cov)
+                    mults[h] = round(max(0.85, min(1.45, adj)), 3)
+        except Exception:
+            pass
+
+        self._aci_mult_cache = (now_mono, mults)
+        return mults
+
     def predict(
         self,
         db: Session,
@@ -493,16 +537,48 @@ class PhysionGNNInferenceEngine:
         ]
         roc_10 = (g_hist[-1] - g_hist[-11]) / 10.0 if len(g_hist) >= 11 else 0.0
 
+        # Extract live metabolic context for v4.3 regime-gated calibration
+        qa_score = float((latest.get("NODE-10") or {}).get("filament_qa_score") or 0.95)
+        aest_hr = anchor_ts_utc.astimezone(AEST_TZ).hour + anchor_ts_utc.astimezone(AEST_TZ).minute / 60.0
+        carb_rate = float((latest.get("NODE-03") or {}).get("carb_absorption_g_min") or 0.0)
+        rapid_iob = float(
+            (latest.get("NODE-04") or {}).get("iob_units")
+            or (latest.get("NODE-04") or {}).get("active_insulin_units")
+            or 0.0
+        )
+        is_basal_cruising = (carb_rate < 0.01) and (rapid_iob < 0.15)
+        is_falling_toward_hypo = (curr_g < 5.2) and (roc_10 < -0.025)
+        aci_mults = self._get_aci_band_multipliers(db, tenant_id)
+
         forecasts: Dict[str, Dict[str, float]] = {}
-        bw = max(0.0, min(0.5, self._kinematic_blend_w))
+        bw_base = max(0.0, min(0.5, self._kinematic_blend_w))
         for h_idx, horizon_min in enumerate(FORECAST_HORIZONS_MIN):
             raw_p10 = float(q_mmol[0, h_idx, 0].item())
             raw_p50 = float(q_mmol[0, h_idx, 1].item())
             raw_p90 = float(q_mmol[0, h_idx, 2].item())
             kin_p50 = max(1.8, min(28.0, curr_g + self._kinematic_alphas[h_idx] * roc_10 * float(horizon_min)))
-            p50_cal = (1.0 - bw) * raw_p50 + bw * kin_p50
-            half_lo = max(0.15, (raw_p50 - raw_p10) + self._conformal_offsets[h_idx])
-            half_hi = max(0.15, (raw_p90 - raw_p50) + self._conformal_offsets[h_idx])
+
+            # v4.3 Regime-Gated Kinematic Shrinkage:
+            # - Falling toward hypo: resist upward mean-reversion toward ~6.5 mmol/L
+            # - Basal cruising (>2h post-meal/bolus): damp upward neural drift toward kinematic anchor
+            if is_falling_toward_hypo:
+                bw_eff = max(bw_base, 0.65)
+            elif is_basal_cruising:
+                bw_eff = max(bw_base, 0.65)
+            else:
+                bw_eff = bw_base
+
+            p50_cal = (1.0 - bw_eff) * raw_p50 + bw_eff * kin_p50
+            if is_falling_toward_hypo and p50_cal > curr_g:
+                # Never project upward rebound while actively falling below 5.2 mmol/L
+                p50_cal = min(p50_cal, kin_p50)
+
+            aci_m = float(aci_mults.get(horizon_min, 1.12))
+            half_lo = max(0.15, ((raw_p50 - raw_p10) + self._conformal_offsets[h_idx]) * aci_m)
+            half_hi = max(0.15, ((raw_p90 - raw_p50) + self._conformal_offsets[h_idx]) * aci_m)
+            if is_falling_toward_hypo:
+                half_lo *= 1.25  # Asymmetric downside safety buffer in hypo approach
+
             forecasts[f"{horizon_min}m"] = {
                 "p10_mmol": round(max(1.8, min(28.0, p50_cal - half_lo)), 2),
                 "p50_mmol": round(max(1.8, min(28.0, p50_cal)), 2),
@@ -510,22 +586,24 @@ class PhysionGNNInferenceEngine:
                 "kinematic_p50_mmol": round(kin_p50, 2),
             }
 
-        # Calibrated physiological state probabilities derived from conformal 30m distribution & kinematics (replaces 99% synthetic softmax)
+        # Calibrated physiological state probabilities derived from conformal 30m distribution & kinematics
         f30 = forecasts["30m"]
         sigma_30 = max(0.25, (f30["p90_mmol"] - f30["p10_mmol"]) / 2.563)
         z_hypo = (3.9 - f30["p50_mmol"]) / sigma_30
         p_hypo = 0.5 * (1.0 + math.erf(z_hypo / math.sqrt(2.0)))
         z_hyper = (f30["p50_mmol"] - 10.0) / sigma_30
         p_hyper = 0.5 * (1.0 + math.erf(z_hyper / math.sqrt(2.0)))
-        qa_score = float((latest.get("NODE-10") or {}).get("filament_qa_score") or 0.95)
-        aest_hr = anchor_ts_utc.astimezone(AEST_TZ).hour + anchor_ts_utc.astimezone(AEST_TZ).minute / 60.0
-        carb_rate = float((latest.get("NODE-03") or {}).get("carb_absorption_g_min") or 0.0)
 
         raw_scores = {cls_name: 0.02 for cls_name in PHYSION_STATE_CLASSES}
         if "IMPENDING_HYPO_30M" in raw_scores:
             raw_scores["IMPENDING_HYPO_30M"] = max(0.01, p_hypo * (1.35 if roc_10 < -0.04 else 1.0))
         if "SENSOR_COMPRESSION_ARTIFACT" in raw_scores:
-            raw_scores["SENSOR_COMPRESSION_ARTIFACT"] = max(0.01, (1.0 - qa_score) * (1.5 if roc_10 < -0.08 else 0.6))
+            # v4.3 Nocturnal guard: compression lows occur primarily while lying down (22:00-07:00 AEST)
+            is_overnight = (aest_hr >= 22.0) or (aest_hr <= 7.0)
+            day_attenuation = 1.0 if (is_overnight or qa_score < 0.55) else 0.25
+            raw_scores["SENSOR_COMPRESSION_ARTIFACT"] = max(
+                0.01, (1.0 - qa_score) * (1.5 if roc_10 < -0.08 else 0.6) * day_attenuation
+            )
         if "DAWN_PHENOMENON" in raw_scores:
             in_dawn = 1.0 if (4.0 <= aest_hr <= 8.5 and carb_rate < 0.05 and roc_10 > -0.01) else 0.04
             raw_scores["DAWN_PHENOMENON"] = max(0.01, in_dawn * (0.35 + 0.55 * max(0.0, roc_10 * 10.0) + 0.25 * p_hyper))

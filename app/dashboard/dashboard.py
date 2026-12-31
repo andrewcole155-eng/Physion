@@ -692,18 +692,21 @@ with st.sidebar.expander("🍽️ Log Meal & Rapid Insulin", expanded=False):
 
     if smart_sel.has_selection and smart_sel.total_carbs_g is not None:
         sb_carbs = float(smart_sel.total_carbs_g)
+    elif st.session_state.get("sb_meal_entry_mode") in ("📚 Library", "📷 Photo"):
+        sb_carbs = 0.0
+        st.caption("👆 Pick a library item or estimate a photo above (or switch to **⚡ Quick** for manual carbs).")
     else:
-        st.caption("**Carbohydrates (g)** — tap preset or adjust:")
+        st.caption("**Carbohydrates (g)** — tap preset or fine-tune:")
         if "sb_quick_carbs_num" not in st.session_state:
             st.session_state["sb_quick_carbs_num"] = 30
-        c_presets = [0, 15, 20, 30, 45, 60, 75]
-        cp_cols = st.columns(len(c_presets), gap="small")
-        for idx, cp_val in enumerate(c_presets):
-            with cp_cols[idx]:
-                if st.button(f"{cp_val}", key=f"sb_cp_btn_{cp_val}", width="stretch"):
-                    st.session_state.pop("sb_qfav_active_id", None)
-                    st.session_state["sb_quick_carbs_num"] = cp_val
-                    st.rerun()
+        for row_idx, row_vals in enumerate(([15, 30, 45, 60], [0, 20, 75, 90])):
+            cp_cols = st.columns(4, gap="small")
+            for col_idx, cp_val in enumerate(row_vals):
+                with cp_cols[col_idx]:
+                    def _set_qcarbs(v=cp_val):
+                        st.session_state.pop("sb_qfav_active_id", None)
+                        st.session_state["sb_quick_carbs_num"] = int(v)
+                    st.button(f"{cp_val}g", key=f"sb_cp_btn_{row_idx}_{cp_val}", width="stretch", on_click=_set_qcarbs)
         sb_carbs = float(
             st.number_input(
                 "Carbohydrates (g)",
@@ -725,17 +728,69 @@ with st.sidebar.expander("🍽️ Log Meal & Rapid Insulin", expanded=False):
     )
     eff_gi = _SB_GI_PILLS[sb_gi_pill]
 
-    # D. 1-Tap NovoRapid unit chips + 0.5 U fine-tune input (strictly user-entered, defaults to 0.0 U)
-    st.caption("**Logged NovoRapid taken (U)** — tap or fine-tune *(0 = none)*:")
-    if "sb_novo_meal_u_v2" not in st.session_state:
-        st.session_state["sb_novo_meal_u_v2"] = 0.0
+    # D. Auto-prepopulate NovoRapid at 1 U : 10 g when meal/carbs change, while allowing 0 U override anytime
+    _ICR_GRAMS_PER_UNIT = 10.0
+    _is_hypo_rescue = bool(
+        smart_sel.canonical_summary
+        and any(w in smart_sel.canonical_summary.lower() for w in ("hypo", "rescue", "jelly bean"))
+    )
+    _auto_icr_on = st.toggle(
+        "Auto-fill 1U : 10g carbs (editable to 0U)",
+        value=True,
+        key="sb_auto_icr_1to10_toggle",
+        help="Defaults NovoRapid to 1 U per 10 g carbs when you pick a meal, and lets you tap 0U or type 0 anytime to log food/drink without insulin.",
+    )
+
+    # Stable signature of ONLY the selected meal/carbs (so manual edits to 0U are never overwritten)
+    _sorted_mids = tuple(sorted(int(x) for x in (smart_sel.meal_ids or [])))
+    _carb_sig = f"{st.session_state.get('sb_meal_entry_mode', '⚡ Quick')}|{_sorted_mids}|{smart_sel.canonical_summary}|{sb_carbs:.1f}"
+    _default_1to10_u = (
+        0.0
+        if (not _auto_icr_on or _is_hypo_rescue or sb_carbs <= 0)
+        else float(round((sb_carbs / _ICR_GRAMS_PER_UNIT) * 2.0) / 2.0)
+    )
+
+    # Persistent non-widget state survives Streamlit widget cleanups across reruns
+    if "_sb_persisted_novo_u" not in st.session_state:
+        st.session_state["_sb_persisted_novo_u"] = _default_1to10_u
+        st.session_state["_sb_last_carb_icr_sig"] = _carb_sig
+    elif st.session_state.get("_sb_last_carb_icr_sig") != _carb_sig:
+        st.session_state["_sb_last_carb_icr_sig"] = _carb_sig
+        st.session_state["_sb_persisted_novo_u"] = _default_1to10_u
+
+    # Keep widget key synchronized with persistent value before widget mounts
+    st.session_state["sb_novo_meal_u_v2"] = float(st.session_state["_sb_persisted_novo_u"])
+
+    def _set_sb_novo_preset(val: float) -> None:
+        st.session_state["_sb_persisted_novo_u"] = float(val)
+        st.session_state["sb_novo_meal_u_v2"] = float(val)
+
+    def _on_sb_novo_input_change() -> None:
+        st.session_state["_sb_persisted_novo_u"] = float(st.session_state.get("sb_novo_meal_u_v2", 0.0))
+
+    _prefill_note = (
+        " *(Hypo Rescue → 0 U)*"
+        if _is_hypo_rescue
+        else (
+            f" *(1:10 default = {_default_1to10_u:g}U · tap **0U** if no insulin)*"
+            if _auto_icr_on and sb_carbs > 0
+            else ""
+        )
+    )
+    st.caption(f"**Logged NovoRapid taken (U)**{_prefill_note}:")
+
     u_presets = [0, 2, 3, 4, 6, 8]
     up_cols = st.columns(len(u_presets), gap="small")
     for idx, u_val in enumerate(u_presets):
         with up_cols[idx]:
-            if st.button(f"{u_val}U", key=f"sb_up_btn_{u_val}", width="stretch"):
-                st.session_state["sb_novo_meal_u_v2"] = float(u_val)
-                st.rerun()
+            st.button(
+                f"{u_val}U",
+                key=f"sb_up_btn_{u_val}",
+                width="stretch",
+                on_click=_set_sb_novo_preset,
+                args=(float(u_val),),
+            )
+
     sb_novo = float(
         st.number_input(
             "Logged NovoRapid taken (U, 0 if none)",
@@ -743,10 +798,12 @@ with st.sidebar.expander("🍽️ Log Meal & Rapid Insulin", expanded=False):
             max_value=40.0,
             step=0.5,
             key="sb_novo_meal_u_v2",
+            on_change=_on_sb_novo_input_change,
             label_visibility="collapsed",
-            help="Enter the actual rapid-acting dose you took (defaults to 0.0 U — Physion does not calculate doses).",
+            help="Pre-filled at 1 U : 10 g when you pick a meal. Tap 0U or enter 0.0 to log a meal or drink with no insulin.",
         )
     )
+    st.session_state["_sb_persisted_novo_u"] = sb_novo
 
     # E. Compact Timing selector (hides numeric input unless 'Custom' is chosen)
     _TIME_PILLS = {"Now": 0, "15m": 15, "30m": 30, "1h": 60, "Custom": -1}
@@ -785,7 +842,10 @@ with st.sidebar.expander("🍽️ Log Meal & Rapid Insulin", expanded=False):
                 meal_label=smart_sel.canonical_summary,
             )
             st.session_state.pop("sb_qfav_active_id", None)
-            st.session_state["sb_novo_meal_u_v2"] = 0.0
+            st.session_state.pop("_sb_persisted_novo_u", None)
+            st.session_state.pop("sb_novo_meal_u_v2", None)
+            st.session_state.pop("_sb_last_carb_icr_sig", None)
+            st.session_state.pop("sb_smart_meal_picks", None)
             st.sidebar.success(f"Saved {sb_carbs:.0f} g carbs + {sb_novo:.1f} U NovoRapid.")
             st.cache_data.clear()
             st.rerun()

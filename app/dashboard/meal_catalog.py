@@ -137,10 +137,7 @@ def fetch_sorted_meal_catalog(active_period: Optional[str] = None) -> List[Dict[
                 """
                 SELECT id, name, carbs_g, gi_tier, is_dual_wave, meal_period, category, usage_count
                 FROM meal_catalog
-                ORDER BY
-                    CASE WHEN meal_period = :p THEN 0 ELSE 1 END ASC,
-                    usage_count DESC,
-                    name ASC
+                ORDER BY LOWER(TRIM(name)) ASC, id ASC
                 """
             ),
             {"p": period},
@@ -160,7 +157,7 @@ def upsert_meal_in_catalog(
     if not clean_name:
         return
     gi_norm = gi_tier.upper() if gi_tier.upper() in ("LOW", "MEDIUM", "HIGH") else "MEDIUM"
-    rounded_carbs = float(max(5.0, round(float(carbs_g) / 5.0) * 5.0))
+    rounded_carbs = float(max(0.0, round(float(carbs_g), 1)))
     cat_final = category or _infer_default_category(clean_name, meal_period)
     ensure_meal_catalog_table()
     with SessionLocal() as db:
@@ -483,10 +480,17 @@ def render_smart_meal_selector_sidebar() -> SmartMealSelection:
     # ------------------------------------------------------------------
     if mode == "⚡ Quick":
         # Top 3 contextual favorites for current AEST meal window
-        fav_candidates = [
-            it for it in catalog
-            if (it.get("category") == active_p or it.get("meal_period") == active_p or int(it.get("usage_count", 0)) > 0)
-        ][:3]
+        fav_candidates = sorted(
+            [
+                it for it in catalog
+                if (it.get("category") == active_p or it.get("meal_period") == active_p or int(it.get("usage_count", 0)) > 0)
+            ],
+            key=lambda it: (
+                0 if (it.get("category") == active_p or it.get("meal_period") == active_p) else 1,
+                -int(it.get("usage_count", 0)),
+                str(it.get("name", "")).strip().lower(),
+            ),
+        )[:3]
         if fav_candidates:
             st.caption(f"⚡ **1-Tap {active_p} Usuals** *(or pick carbs below)*:")
             fcols = st.columns(len(fav_candidates), gap="small")
@@ -534,14 +538,13 @@ def render_smart_meal_selector_sidebar() -> SmartMealSelection:
     if mode == "📚 Library":
         group_defs = [
             ("📋 All", "ALL"),
-            (f"🕒 {active_p}", active_p),
-            ("⭐ Top", "FAV"),
-            ("🌅 Bfast", "Breakfast"),
-            ("🥪 Lunch", "Lunch"),
+            ("🌅 Breakfast", "Breakfast"),
+            ("🔗 Combos", "Combos"),
             ("🍽️ Dinner", "Dinner"),
+            ("☕ Drinks & Rescue", "Drinks & Rescue"),
+            ("🥪 Lunch", "Lunch"),
             ("🍎 Snack", "Snack"),
-            ("☕ Drink", "Drinks & Rescue"),
-            ("🔗 Combo", "Combos"),
+            ("⭐ Top Used", "FAV"),
         ]
         # Deduplicate active_p if already in standard list
         seen_codes = set()
@@ -653,10 +656,10 @@ def render_smart_meal_selector_sidebar() -> SmartMealSelection:
 
         with st.popover("➕ Teach New Regular Meal", use_container_width=True):
             n_name = st.text_input("Meal title", placeholder="e.g. Brookfarm Macadamia Porridge", key="sb_new_m_name")
-            cat_opts = ["Breakfast", "Lunch", "Dinner", "Snack", "Drinks & Rescue", "Combos"]
+            cat_opts = ["Breakfast", "Combos", "Dinner", "Drinks & Rescue", "Lunch", "Snack"]
             n_cat = st.selectbox("Group", cat_opts, index=cat_opts.index(active_p) if active_p in cat_opts else 3, key="sb_new_m_cat")
             n_carbs = st.number_input("Standard serve carbs (g)", min_value=0, max_value=250, value=35, step=5, key="sb_new_m_carbs_v2")
-            n_gi = st.selectbox("Digestion speed", ["LOW", "MEDIUM", "HIGH"], index=1, key="sb_new_m_gi")
+            n_gi = st.selectbox("Digestion speed", ["HIGH", "LOW", "MEDIUM"], index=2, key="sb_new_m_gi")
             n_dual = st.checkbox("🍕 High-fat / protein delayed tail", value=False, key="sb_new_m_dual")
             if st.button("💾 Save to Library", width="stretch", key="sb_btn_save_lib") and n_name.strip():
                 period_for_cat = n_cat if n_cat in ("Breakfast", "Lunch", "Dinner", "Snack") else active_p
@@ -704,7 +707,7 @@ def render_smart_meal_selector_sidebar() -> SmartMealSelection:
             )
             with st.popover("➕ Optional: Save Photo Meal to Library", use_container_width=True):
                 p_name = st.text_input("Meal name", value=est_name, key="sb_ph_name")
-                cat_opts = ["Breakfast", "Lunch", "Dinner", "Snack", "Drinks & Rescue", "Combos"]
+                cat_opts = ["Breakfast", "Combos", "Dinner", "Drinks & Rescue", "Lunch", "Snack"]
                 def_cat = est.get("meal_period", active_p)
                 p_cat = st.selectbox("Group", cat_opts, index=cat_opts.index(def_cat) if def_cat in cat_opts else 2, key="sb_ph_cat")
                 p_carbs = st.number_input("Carbs (g)", min_value=5, max_value=250, value=int(est_c), step=5, key="sb_ph_carbs_v2")
