@@ -766,6 +766,978 @@ def _render_c5_summary_card(
     )
 
 
+def _render_console5_fullwidth_logger(
+    SessionLocal: Any,
+    active_tenant: Optional[str],
+) -> None:
+    """
+    Full-width Meal, Drink & Insulin Logger living directly inside Console 5.
+    Records Meal Period (Breakfast / Lunch / Dinner / Snack), supports 1-tap Library lookup,
+    AI Meal Photo estimation, shorthand entry, and optional simultaneous save to Food & Drink Library.
+    """
+    import hashlib
+    import re as _re
+    from zoneinfo import ZoneInfo
+    from sqlalchemy import text
+    from app.dashboard.meal_catalog import (
+        current_aest_meal_period,
+        ensure_meal_catalog_table,
+        estimate_meal_from_photo,
+        fetch_sorted_meal_catalog,
+        increment_meal_usage,
+        upsert_meal_in_catalog,
+    )
+
+    if SessionLocal is None:
+        st.info("Database session unavailable.")
+        return
+
+    ensure_meal_catalog_table()
+    aest_tz = ZoneInfo("Australia/Brisbane")
+    active_p = current_aest_meal_period()
+    period_opts = ["Breakfast", "Lunch", "Dinner", "Snack"]
+    def_p_idx = period_opts.index(active_p) if active_p in period_opts else 1
+
+    catalog = fetch_sorted_meal_catalog(active_period=active_p)
+    by_id: Dict[int, Dict[str, Any]] = {}
+    label_by_id: Dict[int, str] = {}
+    id_by_label: Dict[str, int] = {}
+    for it in catalog:
+        mid = int(it["id"])
+        p_tag = it.get("meal_period") or "Snack"
+        cat_tag = it.get("category") or p_tag
+        type_badge = "☕ " if cat_tag == "Drinks & Rescue" else ("🔗 " if cat_tag == "Combos" else "")
+        dual_icon = " 🍕" if it.get("is_dual_wave") else ""
+        lbl = f"{type_badge}{it['name']} [{p_tag}] — {int(it['carbs_g'])}g ({it['gi_tier']} GI{dual_icon})"
+        by_id[mid] = it
+        label_by_id[mid] = lbl
+        id_by_label[lbl] = mid
+
+    def _save_c5_metabolic_log(
+        carbs_g: float,
+        novo_u: float,
+        gi_code: str,
+        meal_period_lbl: str,
+        ev_utc_naive: datetime,
+        food_title: str = "",
+        picked_ids: Optional[List[int]] = None,
+    ) -> None:
+        if picked_ids:
+            increment_meal_usage(picked_ids)
+        is_dual = gi_code == "EXTENDED_DUAL"
+        dual_tag = " [DUAL_WAVE]" if is_dual else ""
+        period_prefix = f"[{meal_period_lbl}] " if meal_period_lbl else ""
+        title_part = f"{food_title.strip()} — " if food_title and food_title.strip() else ""
+        now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+        tid_val = active_tenant or "DEMO-ORG"
+
+        with SessionLocal() as db:
+            if carbs_g > 0:
+                uid_m = "MEAL-" + hashlib.sha1(f"{ev_utc_naive.isoformat()}|{carbs_g}|{title_part}".encode()).hexdigest()[:10]
+                note_m = f"{period_prefix}{title_part}Logged with {novo_u:.1f}U NovoRapid{dual_tag}"
+                db.execute(
+                    text(
+                        """
+                        INSERT INTO metabolic_events (
+                            event_uid, tenant_id, project_id, timestamp, event_type,
+                            duration_minutes, carbs_g, glycemic_index_class,
+                            notes, metadata_json, data_origin, created_at
+                        ) VALUES (
+                            :uid, :tid, 'DEMO-PRJ-01', :ts, 'MEAL',
+                            0.0, :carbs, :gi,
+                            :notes, :meta, 'MANUAL', :cat
+                        )
+                        """
+                    ),
+                    {
+                        "uid": uid_m,
+                        "tid": tid_val,
+                        "ts": ev_utc_naive,
+                        "carbs": float(carbs_g),
+                        "gi": gi_code,
+                        "notes": note_m,
+                        "meta": f'{{"meal_period": "{meal_period_lbl}"}}',
+                        "cat": now_naive,
+                    },
+                )
+            if novo_u > 0:
+                uid_i = "NOVO-" + hashlib.sha1(f"{ev_utc_naive.isoformat()}|{novo_u}|{title_part}".encode()).hexdigest()[:10]
+                note_i = (
+                    f"{period_prefix}{title_part}NovoRapid bolus ({carbs_g:.0f}g carbs){dual_tag}"
+                    if carbs_g > 0
+                    else f"{period_prefix}{title_part}Standalone NovoRapid bolus (0g carbs)"
+                )
+                db.execute(
+                    text(
+                        """
+                        INSERT INTO metabolic_events (
+                            event_uid, tenant_id, project_id, timestamp, event_type,
+                            duration_minutes, insulin_units, insulin_kind, insulin_brand,
+                            notes, metadata_json, data_origin, created_at
+                        ) VALUES (
+                            :uid, :tid, 'DEMO-PRJ-01', :ts, 'INSULIN_LOG',
+                            0.0, :units, 'RAPID', 'NOVORAPID',
+                            :notes, :meta, 'MANUAL', :cat
+                        )
+                        """
+                    ),
+                    {
+                        "uid": uid_i,
+                        "tid": tid_val,
+                        "ts": ev_utc_naive,
+                        "units": float(novo_u),
+                        "notes": note_i,
+                        "meta": f'{{"meal_period": "{meal_period_lbl}"}}',
+                        "cat": now_naive,
+                    },
+                )
+            db.commit()
+
+    with st.expander("🍽️ Log a Meal, Drink or Rapid Insulin Entry (Full-Width Workspace)", expanded=False):
+        st.caption(
+            "Pick one or more items from your **Food & Drink Library**, enter quick carbs, or snap a meal photo — tagged directly with the **Meal Period** (*Breakfast, Lunch, Dinner, or Snack*)."
+        )
+
+        top_c1, top_c2, top_c3 = st.columns([1.15, 2.35, 1.1], gap="medium")
+        with top_c1:
+            c5_period = st.selectbox(
+                "Meal Period",
+                options=period_opts,
+                index=def_p_idx,
+                key="c5_log_meal_period",
+            )
+        with top_c2:
+            c5_picked = st.multiselect(
+                "Pick from Food & Drink Library (optional — search any food or drink)",
+                options=list(id_by_label.keys()),
+                default=[],
+                placeholder="🔍 Type e.g. Latte, Porridge, Sandwich, Pasta...",
+                key="c5_log_lib_picks",
+            )
+        with top_c3:
+            c5_mult_map = {
+                "0.5× Half": 0.5,
+                "0.75× Light": 0.75,
+                "1.0× Standard": 1.0,
+                "1.25× Generous": 1.25,
+                "1.5× Large": 1.5,
+                "2.0× Double": 2.0,
+            }
+            c5_mult_lbl = st.selectbox(
+                "Portion Multiplier",
+                options=list(c5_mult_map.keys()),
+                index=2,
+                key="c5_log_portion_mult",
+                disabled=(len(c5_picked) == 0),
+            )
+            c5_mult = c5_mult_map[c5_mult_lbl]
+
+        # Sync library selection into carbs & GI automatically when selection changes
+        picked_ids: List[int] = []
+        picked_names: List[str] = []
+        if c5_picked:
+            tot_c = 0.0
+            any_dw = False
+            gi_rank = {"LOW": 1, "MEDIUM": 2, "HIGH": 3}
+            weighted_gi = 0.0
+            for lbl in c5_picked:
+                it = by_id[id_by_label[lbl]]
+                ic = float(it["carbs_g"]) * c5_mult
+                tot_c += ic
+                any_dw = any_dw or bool(it["is_dual_wave"])
+                weighted_gi += gi_rank.get(str(it["gi_tier"]).upper(), 2) * max(ic, 1.0)
+                picked_ids.append(int(it["id"]))
+                picked_names.append(str(it["name"]))
+            avg_rank = weighted_gi / max(tot_c, 1.0)
+            blended_gi = "LOW_GI" if avg_rank < 1.5 else ("HIGH_GI" if avg_rank > 2.45 else "MEDIUM_GI")
+            if any_dw:
+                blended_gi = "EXTENDED_DUAL"
+            sig_c5 = f"{picked_ids}|{c5_mult}"
+            if st.session_state.get("_c5_last_pick_sig") != sig_c5:
+                st.session_state["_c5_last_pick_sig"] = sig_c5
+                st.session_state["c5_log_carbs_num"] = float(round(tot_c))
+                st.session_state["c5_log_gi_sel"] = blended_gi
+                st.session_state["c5_log_custom_title"] = " + ".join(picked_names)
+
+        # Optional AI Photo helper in a clean popover
+        mid_c1, mid_c2, mid_c3, mid_c4 = st.columns([1.15, 1.25, 1.15, 1.25], gap="medium")
+        with mid_c1:
+            if "c5_log_carbs_num" not in st.session_state:
+                st.session_state["c5_log_carbs_num"] = 30.0
+            c5_carbs = st.number_input(
+                "Carbohydrates (g)",
+                min_value=0.0,
+                max_value=350.0,
+                step=5.0,
+                key="c5_log_carbs_num",
+            )
+        with mid_c2:
+            gi_map = {
+                "⚖️ Balanced (Med GI)": "MEDIUM_GI",
+                "⚡ Fast (High GI)": "HIGH_GI",
+                "🐢 Slow (Low GI)": "LOW_GI",
+                "🍕 High-Fat Tail (3–5h)": "EXTENDED_DUAL",
+            }
+            rev_gi = {v: k for k, v in gi_map.items()}
+            def_gi_lbl = rev_gi.get(st.session_state.get("c5_log_gi_sel", "MEDIUM_GI"), "⚖️ Balanced (Med GI)")
+            c5_gi_lbl = st.selectbox(
+                "Digestion Speed",
+                options=list(gi_map.keys()),
+                index=list(gi_map.keys()).index(def_gi_lbl),
+                key="c5_log_gi_box",
+            )
+            c5_gi_code = gi_map[c5_gi_lbl]
+        with mid_c3:
+            if "c5_log_novo_u" not in st.session_state:
+                st.session_state["c5_log_novo_u"] = 0.0
+            c5_novo = st.number_input(
+                "NovoRapid Taken (U, 0 if none)",
+                min_value=0.0,
+                max_value=40.0,
+                step=0.5,
+                key="c5_log_novo_u",
+                help="Actual dose taken — Physion does not calculate insulin doses.",
+            )
+        with mid_c4:
+            c5_when_mode = st.selectbox(
+                "When Taken",
+                options=["Just now", "15 min ago", "30 min ago", "60 min ago", "Custom minutes ago"],
+                index=0,
+                key="c5_log_when_sel",
+            )
+
+        bot_c1, bot_c2, bot_c3 = st.columns([2.1, 1.3, 1.2], gap="medium")
+        with bot_c1:
+            c5_title = st.text_input(
+                "Food / Drink Description or Note",
+                placeholder="e.g. Chicken wrap & flat white",
+                key="c5_log_custom_title",
+            )
+        with bot_c2:
+            if c5_when_mode == "Custom minutes ago":
+                c5_mins_ago = int(
+                    st.number_input("Minutes ago", min_value=0, max_value=1440, value=45, step=5, key="c5_log_custom_mins")
+                )
+            else:
+                c5_mins_ago = {"Just now": 0, "15 min ago": 15, "30 min ago": 30, "60 min ago": 60}[c5_when_mode]
+                st.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
+                save_also_lib = st.checkbox(
+                    "➕ Also save to Food & Drink Library",
+                    value=False,
+                    key="c5_also_save_to_lib",
+                    disabled=(len(c5_picked) > 0),
+                )
+            if c5_when_mode == "Custom minutes ago":
+                save_also_lib = False
+        with bot_c3:
+            st.markdown("<div style='height:24px;'></div>", unsafe_allow_html=True)
+            with st.popover("📷 AI Photo Carbs", use_container_width=True):
+                ph_file = st.file_uploader("Upload meal photo", type=["jpg", "jpeg", "png", "webp"], key="c5_ph_up")
+                if ph_file is not None and st.button("🤖 Estimate Carbs", key="c5_ph_btn", width="stretch"):
+                    est = estimate_meal_from_photo(ph_file.getvalue(), mime_type=getattr(ph_file, "type", None) or "image/jpeg")
+                    if est and est.get("status") not in ("placeholder", "error"):
+                        st.session_state["c5_log_carbs_num"] = float(round(float(est.get("carbs_g", 30.0))))
+                        st.session_state["c5_log_custom_title"] = str(est.get("canonical_name", "Photo Meal"))
+                        st.session_state["c5_log_gi_sel"] = (
+                            "EXTENDED_DUAL" if est.get("is_dual_wave") else f"{str(est.get('gi_tier', 'MEDIUM')).upper()}_GI"
+                        )
+                        st.rerun()
+                    elif est:
+                        st.warning(est.get("message", "Could not estimate photo."))
+
+        if st.button(
+            f"💾 Save {c5_period} Entry ({c5_carbs:.0f}g carbs" + (f" + {c5_novo:g}U NovoRapid)" if c5_novo > 0 else ")"),
+            type="primary",
+            width="stretch",
+            key="c5_btn_commit_log",
+        ):
+            if c5_carbs <= 0 and c5_novo <= 0:
+                st.warning("Enter carbs > 0 g or NovoRapid > 0 U first.")
+            else:
+                ev_utc_naive = (datetime.now(timezone.utc) - timedelta(minutes=int(c5_mins_ago))).replace(tzinfo=None)
+                if save_also_lib and c5_title.strip() and c5_carbs > 0:
+                    gi_short = "MEDIUM" if c5_gi_code in ("MEDIUM_GI", "EXTENDED_DUAL") else c5_gi_code.replace("_GI", "")
+                    upsert_meal_in_catalog(
+                        name=c5_title.strip(),
+                        carbs_g=float(c5_carbs),
+                        gi_tier=gi_short,
+                        is_dual_wave=(c5_gi_code == "EXTENDED_DUAL"),
+                        meal_period=c5_period,
+                        category=c5_period,
+                    )
+                _save_c5_metabolic_log(
+                    carbs_g=float(c5_carbs),
+                    novo_u=float(c5_novo),
+                    gi_code=c5_gi_code,
+                    meal_period_lbl=c5_period,
+                    ev_utc_naive=ev_utc_naive,
+                    food_title=c5_title.strip(),
+                    picked_ids=picked_ids,
+                )
+                st.session_state["c5_log_novo_u"] = 0.0
+                st.cache_data.clear()
+                st.success(f"✅ Logged {c5_period}: {c5_carbs:.0f} g carbs + {c5_novo:.1f} U NovoRapid.")
+                st.rerun()
+
+
+def _infer_period_from_aest_hour(hr: int) -> str:
+    if 5 <= hr < 11:
+        return "Breakfast"
+    if 11 <= hr < 16:
+        return "Lunch"
+    if 16 <= hr < 22:
+        return "Dinner"
+    return "Snack"
+
+
+def _render_interactive_metabolic_events_editor(
+    SessionLocal: Any,
+    active_tenant: Optional[str],
+    start_aest: datetime,
+    end_aest: datetime,
+) -> None:
+    """Interactive inline editor, Meal Period tagger, historical backfill & batch delete for `metabolic_events`."""
+    import hashlib
+    import json as _json
+    import re as _re
+    from zoneinfo import ZoneInfo
+    from sqlalchemy import text
+
+    if SessionLocal is None:
+        st.info("Database session unavailable for editing.")
+        return
+
+    aest_tz = ZoneInfo("Australia/Brisbane")
+    start_utc_naive = (start_aest - timedelta(minutes=5)).astimezone(timezone.utc).replace(tzinfo=None)
+    end_utc_naive = (end_aest + timedelta(hours=2)).astimezone(timezone.utc).replace(tzinfo=None)
+
+    with SessionLocal() as db:
+        params: Dict[str, Any] = {"s_utc": start_utc_naive, "e_utc": end_utc_naive}
+        tenant_clause = ""
+        if active_tenant:
+            tenant_clause = "AND (tenant_id = :tid OR tenant_id IS NULL)"
+            params["tid"] = active_tenant
+        rows = db.execute(
+            text(
+                f"""
+                SELECT id, timestamp, event_type, carbs_g, glycemic_index_class,
+                       insulin_brand, insulin_kind, insulin_units, notes, metadata_json
+                FROM metabolic_events
+                WHERE timestamp >= :s_utc AND timestamp <= :e_utc
+                {tenant_clause}
+                ORDER BY timestamp DESC, id DESC
+                LIMIT 250
+                """
+            ),
+            params,
+        ).mappings().all()
+
+    edit_records = []
+    orig_by_id: Dict[int, Dict[str, Any]] = {}
+    for r in rows:
+        rid = int(r["id"])
+        ts_utc = r["timestamp"].replace(tzinfo=timezone.utc)
+        dt_aest = ts_utc.astimezone(aest_tz)
+        ts_aest_str = dt_aest.strftime("%Y-%m-%d %H:%M")
+
+        meta_raw = r.get("metadata_json")
+        meta_dict = meta_raw if isinstance(meta_raw, dict) else {}
+        notes_raw = str(r["notes"] or "")
+        m_p = _re.match(r"^\[(Breakfast|Lunch|Dinner|Snack)\]\s*", notes_raw, flags=_re.I)
+        period_val = (
+            meta_dict.get("meal_period")
+            or (m_p.group(1).title() if m_p else None)
+            or _infer_period_from_aest_hour(dt_aest.hour)
+        )
+        if period_val not in ("Breakfast", "Lunch", "Dinner", "Snack"):
+            period_val = _infer_period_from_aest_hour(dt_aest.hour)
+
+        rec = {
+            "id": rid,
+            "Delete": False,
+            "Time (AEST)": ts_aest_str,
+            "Meal Period": period_val,
+            "Type": str(r["event_type"] or "MEAL"),
+            "Carbs (g)": float(r["carbs_g"]) if r["carbs_g"] is not None else 0.0,
+            "GI Class": str(r["glycemic_index_class"] or "MEDIUM_GI"),
+            "Insulin Brand": str(r["insulin_brand"] or "NONE").upper(),
+            "Units (U)": float(r["insulin_units"]) if r["insulin_units"] is not None else 0.0,
+            "Notes": notes_raw,
+        }
+        edit_records.append(rec)
+        orig_by_id[rid] = rec.copy()
+
+    df_edit_in = pd.DataFrame(
+        edit_records,
+        columns=[
+            "id",
+            "Delete",
+            "Time (AEST)",
+            "Meal Period",
+            "Type",
+            "Carbs (g)",
+            "GI Class",
+            "Insulin Brand",
+            "Units (U)",
+            "Notes",
+        ],
+    )
+
+    st.caption(
+        "✏️ **Inline Edit / Add / Delete:** Double-click any cell to edit time (`YYYY-MM-DD HH:MM` AEST), **Meal Period** (*Breakfast, Lunch, Dinner, Snack*), carbs, GI, insulin brand, units, or notes. "
+        "Use the bottom `+` row to backfill a missed entry, or tick **🗑️ Delete** to remove rows, then click **💾 Save Event Changes**."
+    )
+
+    edited_df = st.data_editor(
+        df_edit_in,
+        num_rows="dynamic",
+        width="stretch",
+        hide_index=True,
+        key="lb_c5_metabolic_events_data_editor_v2",
+        disabled=["id"],
+        column_config={
+            "id": st.column_config.NumberColumn("ID", width="small"),
+            "Delete": st.column_config.CheckboxColumn("🗑️ Delete", width="small", default=False),
+            "Time (AEST)": st.column_config.TextColumn("Time (AEST)", width="medium"),
+            "Meal Period": st.column_config.SelectboxColumn(
+                "Meal Period",
+                options=["Breakfast", "Lunch", "Dinner", "Snack"],
+                width="small",
+            ),
+            "Type": st.column_config.SelectboxColumn(
+                "Event Type",
+                options=["MEAL", "INSULIN_LOG"],
+                required=True,
+                width="small",
+            ),
+            "Carbs (g)": st.column_config.NumberColumn("Carbs (g)", min_value=0.0, max_value=400.0, step=1.0, format="%.0f", width="small"),
+            "GI Class": st.column_config.SelectboxColumn(
+                "Digestion / GI",
+                options=["MEDIUM_GI", "HIGH_GI", "LOW_GI", "EXTENDED_DUAL"],
+                width="medium",
+            ),
+            "Insulin Brand": st.column_config.SelectboxColumn(
+                "Insulin Brand",
+                options=["NONE", "NOVORAPID", "TOUJEO", "LEVEMIR"],
+                width="small",
+            ),
+            "Units (U)": st.column_config.NumberColumn("Units (U)", min_value=0.0, max_value=100.0, step=0.5, format="%.1f", width="small"),
+            "Notes": st.column_config.TextColumn("Notes", width="large"),
+        },
+    )
+
+    def _parse_aest_to_utc_naive(val_str: Any) -> datetime:
+        s = str(val_str or "").strip()
+        if not s or s.lower() in ("none", "nan"):
+            return datetime.now(timezone.utc).replace(tzinfo=None)
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%d/%m/%Y %H:%M"):
+            try:
+                dt_local = datetime.strptime(s, fmt).replace(tzinfo=aest_tz)
+                return dt_local.astimezone(timezone.utc).replace(tzinfo=None)
+            except ValueError:
+                continue
+        parsed = pd.to_datetime(s, errors="coerce")
+        if pd.isna(parsed):
+            raise ValueError(f"Unrecognized AEST timestamp '{s}' (use YYYY-MM-DD HH:MM)")
+        dt_py = parsed.to_pydatetime()
+        if dt_py.tzinfo is None:
+            dt_py = dt_py.replace(tzinfo=aest_tz)
+        return dt_py.astimezone(timezone.utc).replace(tzinfo=None)
+
+    if st.button("💾 Save Event Changes to Database", type="primary", key="lb_c5_btn_save_events_editor_v2"):
+        n_upd, n_ins, n_del = 0, 0, 0
+        try:
+            with SessionLocal() as db:
+                seen_ids = set()
+                for _, row in edited_df.iterrows():
+                    raw_id = row.get("id")
+                    has_id = pd.notna(raw_id) and str(raw_id).strip() != ""
+                    is_del = bool(row.get("Delete", False))
+
+                    if has_id:
+                        rid = int(raw_id)
+                        seen_ids.add(rid)
+                        if is_del:
+                            db.execute(text("DELETE FROM metabolic_events WHERE id = :id"), {"id": rid})
+                            n_del += 1
+                            continue
+
+                        cur_norm = {
+                            "Time (AEST)": str(row.get("Time (AEST)") or "").strip(),
+                            "Meal Period": str(row.get("Meal Period") or "Snack").strip(),
+                            "Type": str(row.get("Type") or "MEAL").strip(),
+                            "Carbs (g)": float(row.get("Carbs (g)") or 0.0) if pd.notna(row.get("Carbs (g)")) else 0.0,
+                            "GI Class": str(row.get("GI Class") or "MEDIUM_GI").strip(),
+                            "Insulin Brand": str(row.get("Insulin Brand") or "NONE").strip().upper(),
+                            "Units (U)": float(row.get("Units (U)") or 0.0) if pd.notna(row.get("Units (U)")) else 0.0,
+                            "Notes": str(row.get("Notes") or "").strip(),
+                        }
+                        orig = orig_by_id.get(rid)
+                        if orig and all(
+                            (abs(cur_norm[k] - orig[k]) < 1e-6 if isinstance(cur_norm[k], float) else cur_norm[k] == orig[k])
+                            for k in cur_norm
+                        ):
+                            continue
+
+                        ts_utc_naive = _parse_aest_to_utc_naive(cur_norm["Time (AEST)"])
+                        brand_val = None if cur_norm["Insulin Brand"] == "NONE" else cur_norm["Insulin Brand"]
+                        kind_val = (
+                            None
+                            if brand_val is None
+                            else ("BASAL" if brand_val in ("TOUJEO", "LEVEMIR") else "RAPID")
+                        )
+                        carbs_db = cur_norm["Carbs (g)"] if cur_norm["Carbs (g)"] > 0 else None
+                        gi_db = cur_norm["GI Class"] if carbs_db is not None else None
+                        units_db = cur_norm["Units (U)"] if cur_norm["Units (U)"] > 0 else None
+                        clean_note = _re.sub(r"^\[(Breakfast|Lunch|Dinner|Snack)\]\s*", "", cur_norm["Notes"], flags=_re.I)
+                        tagged_note = f"[{cur_norm['Meal Period']}] {clean_note}".strip()
+
+                        db.execute(
+                            text(
+                                """
+                                UPDATE metabolic_events
+                                SET timestamp = :ts,
+                                    event_type = :etype,
+                                    carbs_g = :carbs,
+                                    glycemic_index_class = :gi,
+                                    insulin_brand = :brand,
+                                    insulin_kind = :kind,
+                                    insulin_units = :units,
+                                    notes = :notes,
+                                    metadata_json = :meta
+                                WHERE id = :id
+                                """
+                            ),
+                            {
+                                "ts": ts_utc_naive,
+                                "etype": cur_norm["Type"],
+                                "carbs": carbs_db,
+                                "gi": gi_db,
+                                "brand": brand_val,
+                                "kind": kind_val,
+                                "units": units_db,
+                                "notes": tagged_note,
+                                "meta": _json.dumps({"meal_period": cur_norm["Meal Period"]}),
+                                "id": rid,
+                            },
+                        )
+                        n_upd += 1
+                    else:
+                        if is_del:
+                            continue
+                        carbs_v = float(row.get("Carbs (g)") or 0.0) if pd.notna(row.get("Carbs (g)")) else 0.0
+                        units_v = float(row.get("Units (U)") or 0.0) if pd.notna(row.get("Units (U)")) else 0.0
+                        notes_v = str(row.get("Notes") or "").strip()
+                        if carbs_v <= 0 and units_v <= 0 and not notes_v:
+                            continue
+                        ts_utc_naive = _parse_aest_to_utc_naive(row.get("Time (AEST)"))
+                        mp_v = str(row.get("Meal Period") or "Lunch").strip()
+                        etype_v = str(row.get("Type") or ("MEAL" if carbs_v > 0 else "INSULIN_LOG")).strip()
+                        brand_raw = str(row.get("Insulin Brand") or ("NOVORAPID" if units_v > 0 else "NONE")).upper()
+                        brand_val = None if brand_raw == "NONE" else brand_raw
+                        kind_val = (
+                            None
+                            if brand_val is None
+                            else ("BASAL" if brand_val in ("TOUJEO", "LEVEMIR") else "RAPID")
+                        )
+                        gi_val = str(row.get("GI Class") or "MEDIUM_GI") if carbs_v > 0 else None
+                        prefix = "MEAL-" if etype_v == "MEAL" else f"{brand_val or 'INS'}-"
+                        uid_new = prefix + hashlib.sha1(f"{ts_utc_naive.isoformat()}|{carbs_v}|{units_v}|{n_ins}".encode()).hexdigest()[:10]
+                        now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+                        tagged_note = f"[{mp_v}] {notes_v or 'Added via Console 5 Logbook Editor'}".strip()
+
+                        db.execute(
+                            text(
+                                """
+                                INSERT INTO metabolic_events (
+                                    event_uid, tenant_id, project_id, timestamp, event_type,
+                                    duration_minutes, carbs_g, glycemic_index_class,
+                                    insulin_units, insulin_kind, insulin_brand,
+                                    notes, metadata_json, data_origin, created_at
+                                ) VALUES (
+                                    :uid, :tid, 'DEMO-PRJ-01', :ts, :etype,
+                                    0.0, :carbs, :gi,
+                                    :units, :kind, :brand,
+                                    :notes, :meta, 'MANUAL', :cat
+                                )
+                                """
+                            ),
+                            {
+                                "uid": uid_new,
+                                "tid": active_tenant or "DEMO-ORG",
+                                "ts": ts_utc_naive,
+                                "etype": etype_v,
+                                "carbs": carbs_v if carbs_v > 0 else None,
+                                "gi": gi_val,
+                                "units": units_v if units_v > 0 else None,
+                                "kind": kind_val,
+                                "brand": brand_val,
+                                "notes": tagged_note,
+                                "meta": _json.dumps({"meal_period": mp_v}),
+                                "cat": now_naive,
+                            },
+                        )
+                        n_ins += 1
+
+                removed_via_grid = set(orig_by_id.keys()) - seen_ids
+                for rem_id in removed_via_grid:
+                    db.execute(text("DELETE FROM metabolic_events WHERE id = :id"), {"id": rem_id})
+                    n_del += 1
+
+                db.commit()
+
+            st.cache_data.clear()
+            st.success(f"✅ Saved event changes ({n_upd} updated, {n_ins} added, {n_del} deleted).")
+            st.rerun()
+        except Exception as exc:
+            st.error(f"Could not save event changes: {exc}")
+
+
+def _render_interactive_meal_catalog_editor(SessionLocal: Any) -> None:
+    """
+    Full interactive Food & Drink Library manager (`meal_catalog`) inside Console 5:
+      - Quick Add Food / Drink bar with Meal Period (Breakfast / Lunch / Dinner / Snack) & Category
+      - Filter by Meal Period or Drinks & Rescue / Combos + instant text search
+      - Inline cell editing + multi-row checkbox delete (or grid row delete)
+    """
+    from zoneinfo import ZoneInfo
+    from sqlalchemy import text
+    from app.dashboard.meal_catalog import ensure_meal_catalog_table, upsert_meal_in_catalog
+
+    if SessionLocal is None:
+        st.info("Database session unavailable.")
+        return
+
+    aest_tz = ZoneInfo("Australia/Brisbane")
+    ensure_meal_catalog_table()
+
+    # A. Quick-Add New Food or Drink Bar
+    with st.expander("➕ Quick-Add a New Food or Drink to Your Library", expanded=False):
+        qa1, qa2, qa3, qa4, qa5, qa6 = st.columns([2.2, 1.15, 1.25, 0.9, 0.95, 0.85], gap="small")
+        with qa1:
+            qa_name = st.text_input(
+                "Food or Drink Name",
+                placeholder="e.g. Iced Oat Latte or Grilled Salmon & Rice",
+                key="lb_c5_qa_food_name",
+            )
+        with qa2:
+            qa_period = st.selectbox(
+                "Meal Period",
+                options=["Breakfast", "Lunch", "Dinner", "Snack"],
+                index=1,
+                key="lb_c5_qa_period",
+                help="Which period you normally have this food or drink (Breakfast, Lunch, Dinner, or Snack)",
+            )
+        with qa3:
+            qa_cat_choice = st.selectbox(
+                "Item Type",
+                options=["Same as Meal Period", "Drinks & Rescue", "Combos"],
+                index=0,
+                key="lb_c5_qa_cat",
+            )
+        with qa4:
+            qa_carbs = st.number_input(
+                "Carbs (g)",
+                min_value=0.0,
+                max_value=350.0,
+                value=30.0,
+                step=5.0,
+                key="lb_c5_qa_carbs",
+            )
+        with qa5:
+            qa_gi = st.selectbox("Digestion (GI)", options=["LOW", "MEDIUM", "HIGH"], index=1, key="lb_c5_qa_gi")
+        with qa6:
+            st.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
+            qa_dual = st.checkbox("🍕 High-Fat", value=False, key="lb_c5_qa_dual")
+
+        if st.button("➕ Add Food / Drink to Library", type="primary", key="lb_c5_qa_submit"):
+            if not qa_name.strip():
+                st.warning("Enter a food or drink name first.")
+            else:
+                final_cat = qa_period if qa_cat_choice == "Same as Meal Period" else qa_cat_choice
+                upsert_meal_in_catalog(
+                    name=qa_name.strip(),
+                    carbs_g=float(qa_carbs),
+                    gi_tier=qa_gi,
+                    is_dual_wave=bool(qa_dual),
+                    meal_period=qa_period,
+                    category=final_cat,
+                )
+                st.cache_data.clear()
+                st.success(f"✅ Added **{qa_name.strip()}** ({qa_carbs:.0f} g · {qa_period}) to your Food & Drink Library.")
+                st.rerun()
+
+    # B. Load Catalog from PostgreSQL
+    with SessionLocal() as db:
+        rows = db.execute(
+            text(
+                """
+                SELECT id, name, meal_period, category, carbs_g, gi_tier,
+                       is_dual_wave, usage_count, last_used_utc
+                FROM meal_catalog
+                ORDER BY
+                    CASE meal_period
+                        WHEN 'Breakfast' THEN 1
+                        WHEN 'Lunch' THEN 2
+                        WHEN 'Dinner' THEN 3
+                        WHEN 'Snack' THEN 4
+                        ELSE 5
+                    END,
+                    usage_count DESC,
+                    name ASC
+                """
+            )
+        ).mappings().all()
+
+    # C. Filter by Meal Period / Drinks & Search
+    fc1, fc2 = st.columns([2.5, 1.3], gap="medium")
+    with fc1:
+        period_filter = st.radio(
+            "Filter by Meal Period or Type",
+            options=["All", "Breakfast", "Lunch", "Dinner", "Snack", "Drinks & Rescue", "Combos"],
+            index=0,
+            horizontal=True,
+            key="lb_c5_food_period_filter",
+        )
+    with fc2:
+        food_search = st.text_input(
+            "Search food or drink",
+            value="",
+            placeholder="🔍 e.g. coffee, toast, pasta, 30...",
+            key="lb_c5_food_search_q",
+        )
+
+    cat_records = []
+    orig_by_id: Dict[int, Dict[str, Any]] = {}
+    q_low = food_search.strip().lower()
+
+    for r in rows:
+        mid = int(r["id"])
+        nm = str(r["name"] or "")
+        mp = str(r["meal_period"] or "Snack")
+        cat = str(r["category"] or mp)
+        cg = float(r["carbs_g"] or 0.0)
+        gi = str(r["gi_tier"] or "MEDIUM").upper()
+        dw = bool(r["is_dual_wave"])
+        uc = int(r["usage_count"] or 0)
+        lu_raw = r["last_used_utc"]
+        if lu_raw is not None:
+            lu_utc = lu_raw.replace(tzinfo=timezone.utc) if getattr(lu_raw, "tzinfo", None) is None else lu_raw.astimezone(timezone.utc)
+            lu_str = lu_utc.astimezone(aest_tz).strftime("%d %b %Y %I:%M %p")
+        else:
+            lu_str = "Never logged yet"
+
+        if period_filter != "All":
+            if period_filter in ("Drinks & Rescue", "Combos"):
+                if cat != period_filter:
+                    continue
+            else:
+                if mp != period_filter and cat != period_filter:
+                    continue
+
+        if q_low:
+            haystack = f"{nm} {mp} {cat} {cg:.0f}g {gi}".lower()
+            if q_low not in haystack:
+                continue
+
+        rec = {
+            "id": mid,
+            "Delete": False,
+            "Food or Drink": nm,
+            "Meal Period": mp if mp in ("Breakfast", "Lunch", "Dinner", "Snack") else "Snack",
+            "Category": cat if cat in ("Breakfast", "Lunch", "Dinner", "Snack", "Drinks & Rescue", "Combos") else mp,
+            "Carbs (g)": cg,
+            "GI Tier": gi if gi in ("LOW", "MEDIUM", "HIGH") else "MEDIUM",
+            "High-Fat Tail (🍕)": dw,
+            "Times Had (★)": uc,
+            "Last Had (AEST)": lu_str,
+        }
+        cat_records.append(rec)
+        orig_by_id[mid] = rec.copy()
+
+    st.caption(
+        f"Showing **{len(cat_records)}** of **{len(rows)}** saved foods & drinks. "
+        "Double-click any cell to edit its **name**, **Meal Period** (*Breakfast, Lunch, Dinner, Snack*), **Category** (*Drinks & Rescue, Combos*), **carbs**, or **GI**. "
+        "Tick **🗑️ Delete** on any row(s) to delete them, or click the bottom `+` row to add directly inside the table."
+    )
+
+    df_cat_in = pd.DataFrame(
+        cat_records,
+        columns=[
+            "id",
+            "Delete",
+            "Food or Drink",
+            "Meal Period",
+            "Category",
+            "Carbs (g)",
+            "GI Tier",
+            "High-Fat Tail (🍕)",
+            "Times Had (★)",
+            "Last Had (AEST)",
+        ],
+    )
+
+    edited_cat = st.data_editor(
+        df_cat_in,
+        num_rows="dynamic",
+        width="stretch",
+        hide_index=True,
+        key="lb_c5_meal_catalog_data_editor_v3",
+        disabled=["id", "Last Had (AEST)"],
+        column_config={
+            "id": st.column_config.NumberColumn("ID", width="small"),
+            "Delete": st.column_config.CheckboxColumn("🗑️ Delete", width="small", default=False),
+            "Food or Drink": st.column_config.TextColumn("Food or Drink Name", width="large", required=True),
+            "Meal Period": st.column_config.SelectboxColumn(
+                "Meal Period",
+                options=["Breakfast", "Lunch", "Dinner", "Snack"],
+                required=True,
+                width="small",
+                help="Which period you have this food or drink (Breakfast, Lunch, Dinner, or Snack)",
+            ),
+            "Category": st.column_config.SelectboxColumn(
+                "Category / Type",
+                options=["Breakfast", "Lunch", "Dinner", "Snack", "Drinks & Rescue", "Combos"],
+                required=True,
+                width="medium",
+            ),
+            "Carbs (g)": st.column_config.NumberColumn(
+                "Carbs (g)", min_value=0.0, max_value=350.0, step=1.0, format="%.0f", width="small"
+            ),
+            "GI Tier": st.column_config.SelectboxColumn(
+                "Digestion (GI)", options=["LOW", "MEDIUM", "HIGH"], required=True, width="small"
+            ),
+            "High-Fat Tail (🍕)": st.column_config.CheckboxColumn("🍕 High-Fat", width="small", default=False),
+            "Times Had (★)": st.column_config.NumberColumn("★ Times Had", min_value=0, max_value=9999, step=1, width="small"),
+            "Last Had (AEST)": st.column_config.TextColumn("Last Had (AEST)", width="medium"),
+        },
+    )
+
+    if st.button("💾 Save Food & Drink Library Changes", type="primary", key="lb_c5_btn_save_meal_catalog_v3"):
+        n_upd, n_ins, n_del = 0, 0, 0
+        try:
+            with SessionLocal() as db:
+                seen_ids = set()
+                now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+                for _, row in edited_cat.iterrows():
+                    raw_id = row.get("id")
+                    has_id = pd.notna(raw_id) and str(raw_id).strip() != ""
+                    is_del = bool(row.get("Delete", False))
+                    nm = str(row.get("Food or Drink") or "").strip()
+
+                    if has_id:
+                        mid = int(raw_id)
+                        seen_ids.add(mid)
+                        if is_del:
+                            db.execute(text("DELETE FROM meal_catalog WHERE id = :id"), {"id": mid})
+                            n_del += 1
+                            continue
+                        if not nm:
+                            continue
+
+                        mp_v = str(row.get("Meal Period") or "Snack").strip()
+                        cat_v = str(row.get("Category") or mp_v).strip()
+                        cur_norm = {
+                            "Food or Drink": nm,
+                            "Meal Period": mp_v,
+                            "Category": cat_v,
+                            "Carbs (g)": float(row.get("Carbs (g)") or 0.0) if pd.notna(row.get("Carbs (g)")) else 0.0,
+                            "GI Tier": str(row.get("GI Tier") or "MEDIUM").strip().upper(),
+                            "High-Fat Tail (🍕)": bool(row.get("High-Fat Tail (🍕)", False)),
+                            "Times Had (★)": int(row.get("Times Had (★)") or 0) if pd.notna(row.get("Times Had (★)")) else 0,
+                        }
+                        orig = orig_by_id.get(mid)
+                        if orig and all(
+                            (abs(cur_norm[k] - orig[k]) < 1e-6 if isinstance(cur_norm[k], float) else cur_norm[k] == orig[k])
+                            for k in cur_norm
+                        ):
+                            continue
+
+                        db.execute(
+                            text(
+                                """
+                                UPDATE meal_catalog
+                                SET name = :nm,
+                                    meal_period = :mp,
+                                    category = :cat,
+                                    carbs_g = :cg,
+                                    gi_tier = :gi,
+                                    is_dual_wave = :dw,
+                                    usage_count = :uc
+                                WHERE id = :id
+                                """
+                            ),
+                            {
+                                "nm": cur_norm["Food or Drink"],
+                                "mp": cur_norm["Meal Period"],
+                                "cat": cur_norm["Category"],
+                                "cg": cur_norm["Carbs (g)"],
+                                "gi": cur_norm["GI Tier"],
+                                "dw": cur_norm["High-Fat Tail (🍕)"],
+                                "uc": cur_norm["Times Had (★)"],
+                                "id": mid,
+                            },
+                        )
+                        n_upd += 1
+                    else:
+                        if is_del or not nm:
+                            continue
+                        default_mp = (
+                            period_filter
+                            if period_filter in ("Breakfast", "Lunch", "Dinner", "Snack")
+                            else "Lunch"
+                        )
+                        mp_v = str(row.get("Meal Period") or default_mp).strip()
+                        default_cat = (
+                            period_filter
+                            if period_filter in ("Drinks & Rescue", "Combos")
+                            else mp_v
+                        )
+                        cat_v = str(row.get("Category") or default_cat).strip()
+                        cg_v = float(row.get("Carbs (g)") or 30.0) if pd.notna(row.get("Carbs (g)")) else 30.0
+                        gi_v = str(row.get("GI Tier") or "MEDIUM").strip().upper()
+                        dw_v = bool(row.get("High-Fat Tail (🍕)", False))
+                        uc_v = int(row.get("Times Had (★)") or 0) if pd.notna(row.get("Times Had (★)")) else 0
+
+                        db.execute(
+                            text(
+                                """
+                                INSERT INTO meal_catalog (
+                                    name, carbs_g, gi_tier, is_dual_wave, meal_period,
+                                    usage_count, created_utc, category
+                                ) VALUES (
+                                    :nm, :cg, :gi, :dw, :mp,
+                                    :uc, :cutc, :cat
+                                )
+                                """
+                            ),
+                            {
+                                "nm": nm,
+                                "cg": cg_v,
+                                "gi": gi_v,
+                                "dw": dw_v,
+                                "mp": mp_v,
+                                "uc": uc_v,
+                                "cutc": now_naive,
+                                "cat": cat_v,
+                            },
+                        )
+                        n_ins += 1
+
+                removed_via_grid = set(orig_by_id.keys()) - seen_ids
+                for rem_id in removed_via_grid:
+                    db.execute(text("DELETE FROM meal_catalog WHERE id = :id"), {"id": rem_id})
+                    n_del += 1
+
+                db.commit()
+
+            st.cache_data.clear()
+            st.success(f"✅ Updated Food & Drink Library ({n_upd} edited, {n_ins} added, {n_del} deleted).")
+            st.rerun()
+        except Exception as exc:
+            st.error(f"Could not save Food & Drink Library changes: {exc}")
+
+
 def render_human_centred_logbook_console5(
     cgm_df: Optional[pd.DataFrame],
     SessionLocal: Optional[Callable] = None,
@@ -1137,9 +2109,10 @@ def render_human_centred_logbook_console5(
 
     st.markdown("<div class=\"physion-reading-guide\" style=\"background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; font-size:0.93rem; line-height:1.55; color:#e6edf3;\"><div style=\"margin-bottom:4px;\"><strong style=\"color:#79c0ff;\">💡 What this informs you about:</strong> Your complete shareable diabetes record — combining summary scorecard tiles, one-click clinical CSV downloads (in both mmol/L and mg/dL), and detailed event tables below.</div><div><strong style=\"color:#7ee787;\">📖 How to read it:</strong> Use the <strong>date-range selector and CSV download buttons above</strong> when preparing for an endocrinologist or diabetes educator visit, then switch across the three tabs below to review paired meal outcomes, daily totals, or raw sensor readings.</div></div>", unsafe_allow_html=True)
     # 4. THREE SUB-TABS FOR PROGRESSIVE DISCLOSURE
-    tab_logs, tab_daily, tab_cgm = st.tabs(
+    tab_logs, tab_catalog, tab_daily, tab_cgm = st.tabs(
         [
-            "🍽️ Meals & Insulin Log (with Sensor Context)",
+            "🍽️ Meals & Insulin Log (View, Edit & Delete)",
+            "🍎 Food & Drink Library (Edit & Delete)",
             "📅 Daily Summary Rollup",
             "📈 CGM Telemetry Stream",
         ]
@@ -1237,62 +2210,28 @@ def render_human_centred_logbook_console5(
                 },
             )
 
-        # Safe Confirmation-Gated Duplicate Manual Entry Removal (MetabolicEventRecord only)
-        if SessionLocal is not None and not ev_export_all.empty and "id" in ev_export_all.columns:
-            with st.expander("🛠️ Manage / Remove an Accidental Duplicate Manual Log Entry", expanded=False):
-                st.caption(
-                    "Removes a single mistyped or double-logged manual meal/insulin row from `MetabolicEventRecord`. "
-                    "Physical FreeStyle Libre sensor readings (`TelemetryRecord`) cannot be altered here."
-                )
-                selectable_rows = ev_export_all.dropna(subset=["id"]).head(40)
-                if selectable_rows.empty:
-                    st.info("No editable manual log IDs available in this window.")
-                else:
-                    opt_map: Dict[str, int] = {}
-                    for _, r_opt in selectable_rows.iterrows():
-                        rid = int(r_opt["id"])
-                        b_txt = _pretty_brand(r_opt.get("insulin_brand"))
-                        u_txt = f" {r_opt.get('insulin_units')}U" if pd.notna(r_opt.get("insulin_units")) and float(r_opt.get("insulin_units") or 0) > 0 else ""
-                        c_txt = f" {int(round(float(r_opt.get('carbs_g'))))}g carbs" if pd.notna(r_opt.get("carbs_g")) and float(r_opt.get("carbs_g") or 0) > 0 else ""
-                        lbl = f"[ID #{rid}] {r_opt['local_aest']} AEST · {r_opt.get('event_type') or 'LOG'} · {b_txt if b_txt != '—' else ''}{u_txt}{c_txt}"
-                        opt_map[lbl.strip()] = rid
+        with st.expander("✏️ Edit, Backfill or Delete Logged Meals & Insulin Entries", expanded=False):
+            _render_interactive_metabolic_events_editor(
+                SessionLocal=SessionLocal,
+                active_tenant=active_tenant,
+                start_aest=start_aest,
+                end_aest=end_aest,
+            )
 
-                    del_c1, del_c2, del_c3 = st.columns([2.1, 1.0, 0.9], gap="medium")
-                    with del_c1:
-                        picked_lbl = st.selectbox(
-                            "Select manual log row to remove",
-                            options=list(opt_map.keys()),
-                            key="lb_c5_del_select",
-                        )
-                    with del_c2:
-                        st.markdown("<div style='height:26px;'></div>", unsafe_allow_html=True)
-                        confirm_del = st.checkbox("Confirm permanent removal", value=False, key="lb_c5_del_confirm")
-                    with del_c3:
-                        st.markdown("<div style='height:22px;'></div>", unsafe_allow_html=True)
-                        if st.button(
-                            "🗑️ Delete Entry",
-                            disabled=(not confirm_del),
-                            width="stretch",
-                            key="lb_c5_del_btn",
-                        ):
-                            target_id = opt_map[picked_lbl]
-                            try:
-                                from app.models.orm import MetabolicEventRecord
-
-                                with SessionLocal() as db:
-                                    q_del = db.query(MetabolicEventRecord).filter(MetabolicEventRecord.id == target_id)
-                                    if active_tenant and hasattr(MetabolicEventRecord, "tenant_id"):
-                                        q_del = q_del.filter(MetabolicEventRecord.tenant_id == active_tenant)
-                                    obj = q_del.first()
-                                    if obj is not None:
-                                        db.delete(obj)
-                                        db.commit()
-                                        st.toast(f"✅ Removed duplicate manual log entry #{target_id}.")
-                                        st.rerun()
-                                    else:
-                                        st.warning(f"Manual log entry #{target_id} was not found.")
-                            except Exception as exc:
-                                st.error(f"Could not delete manual log entry #{target_id}: {exc}")
+    # TAB A2 — INTERACTIVE FOOD & DRINK LIBRARY (meal_catalog)
+    with tab_catalog:
+        st.markdown(
+            '<div class="physion-reading-guide" style="background:rgba(56,139,253,0.08); border:1px solid rgba(56,139,253,0.28); '
+            'border-left:4px solid #58a6ff; border-radius:10px; padding:12px 16px; margin:8px 0 14px 0; '
+            'font-size:0.93rem; line-height:1.55; color:#e6edf3;">'
+            '<div style="margin-bottom:4px;"><strong style="color:#79c0ff;">💡 What this informs you about:</strong> '
+            'Your complete personal library of foods, drinks, hypo treatments, and combos — including which Meal Period (Breakfast, Lunch, Dinner, or Snack) you normally have them in.</div>'
+            '<div><strong style="color:#7ee787;">📖 How to use it:</strong> '
+            'Filter by Meal Period or search at the top, double-click any cell in the table to edit its name, Meal Period, Category, Carbs, GI, or High-Fat Tail (🍕), add new rows via Quick-Add or the bottom <strong>+</strong> row, or tick <strong>🗑️ Delete</strong> and click <strong>💾 Save Food &amp; Drink Library Changes</strong>.</div>'
+            '</div>',
+            unsafe_allow_html=True,
+        )
+        _render_interactive_meal_catalog_editor(SessionLocal=SessionLocal)
 
     # TAB B — DAILY SUMMARY ROLLUP (Day-by-Day Carbs, Insulin, Dual-Unit Median/IQR & Band %)
     with tab_daily:

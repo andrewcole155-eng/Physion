@@ -531,145 +531,311 @@ WINDOW_CONFIG_MAP = {
 }
 selected_hours, selected_row_limit = WINDOW_CONFIG_MAP[history_window_label]
 
-# 3. QUICK DAILY LOGGING (RATIO-FREE, OBSERVATIONAL)
+# 3. QUICK DAILY LOGGING (RATIO-FREE, OBSERVATIONAL — STREAMLINED 2-TAP UX)
 st.sidebar.markdown('<div class="sb-sec-label">Quick Meal &amp; Insulin Log</div>', unsafe_allow_html=True)
 
-_SB_GI_LABELS = {
-    "Moderate absorption (Balanced / Med GI)": "MEDIUM_GI",
-    "Faster absorption (Quick carbs / High GI)": "HIGH_GI",
-    "Slower absorption (Fibre & protein / Low GI)": "LOW_GI",
-    "Extended meal (High-fat / dual-wave 3–5h)": "EXTENDED_DUAL",
+_SB_GI_PILLS = {
+    "⚖️ Balanced": "MEDIUM_GI",
+    "⚡ Fast": "HIGH_GI",
+    "🐢 Slow": "LOW_GI",
+    "🍕 High-Fat": "EXTENDED_DUAL",
 }
+_SB_CODE_TO_PILL = {v: k for k, v in _SB_GI_PILLS.items()}
 
-with st.sidebar.expander("🍽️ Log Meal & Rapid Insulin", expanded=False):
-    from app.dashboard.meal_catalog import increment_meal_usage, render_smart_meal_selector_sidebar
-    smart_sel = render_smart_meal_selector_sidebar()
-    if smart_sel.has_selection and smart_sel.total_carbs_g is not None:
-        sb_carbs = float(smart_sel.total_carbs_g)
+
+def _parse_quick_shorthand(raw_txt: str):
+    """
+    Parses fast natural shorthand like:
+      '45g 6u' | 'toast 30g 3.5u 15m' | '60g pizza 4u' | '3u'
+    Never suggests or computes doses — purely parses user-entered values.
+    """
+    import re as _re
+    t = raw_txt.strip()
+    if not t:
+        return None
+    carbs_m = _re.search(r"(?:^|\s)(\d+(?:\.\d+)?)\s*(?:g|gm|grams?)\b", t, _re.I)
+    novo_m = _re.search(r"(?:^|\s)(\d+(?:\.\d+)?)\s*(?:u|iu|units?)\b", t, _re.I)
+    mins_m = _re.search(r"(?:^|\s)(\d+)\s*(?:m|min|mins)\s*(?:ago)?\b", t, _re.I)
+    hrs_m = _re.search(r"(?:^|\s)(\d+(?:\.\d+)?)\s*(?:h|hr|hrs)\s*(?:ago)?\b", t, _re.I)
+    if not carbs_m and not novo_m:
+        return None
+
+    carbs_v = float(carbs_m.group(1)) if carbs_m else 0.0
+    novo_v = float(novo_m.group(1)) if novo_m else 0.0
+    mins_v = int(mins_m.group(1)) if mins_m else (int(round(float(hrs_m.group(1)) * 60)) if hrs_m else 0)
+
+    low_t = t.lower()
+    if any(w in low_t for w in ("pizza", "burger", "chips", "fries", "pasta", "pie", "high-fat", "dual")):
+        gi_code = "EXTENDED_DUAL"
+    elif any(w in low_t for w in ("juice", "jelly", "hypo", "fast", "sushi", "white")):
+        gi_code = "HIGH_GI"
+    elif any(w in low_t for w in ("oats", "porridge", "low", "nuts", "cheese", "latte", "coffee")):
+        gi_code = "LOW_GI"
     else:
-        st.caption("Or select carbohydrates in 5 g steps:")
-        sb_carbs = float(
-            st.select_slider(
-                "Carbohydrates (g)",
-                options=list(range(0, 185, 5)),
-                value=30,
-                key="sb_fallback_carbs",
-            )
-        )
-    sb_gi_lbl = st.selectbox("Digestion speed", list(_SB_GI_LABELS.keys()), index=0)
-    sb_gi = _SB_GI_LABELS[sb_gi_lbl]
-    sb_dual_wave = st.checkbox(
-        "🍕 High-fat / protein delayed tail (3–5h)",
-        value=(sb_gi == "EXTENDED_DUAL"),
-        key="sb_meal_dual_wave_chk",
-    )
-    sb_novo = st.number_input(
-        "Logged NovoRapid taken (U, 0 if none)",
-        min_value=0.0,
-        max_value=40.0,
-        value=0.0,
-        step=0.5,
-        help="Enter the actual rapid-acting dose you administered (defaults to 0.0 U — Physion does not calculate doses).",
-    )
-    sb_meal_mins_ago = st.number_input(
-        "Minutes ago (0 = just now)",
-        min_value=0,
-        max_value=720,
-        value=0,
-        step=5,
-        key="sb_meal_mins_ago",
-    )
-    if st.button("💾 Save Meal / Insulin Log", width="stretch"):
-        if smart_sel.meal_ids:
-            increment_meal_usage(smart_sel.meal_ids)
-        now_iso = (datetime.now(timezone.utc) - timedelta(minutes=int(sb_meal_mins_ago))).isoformat()
-        eff_gi = "EXTENDED_DUAL" if sb_dual_wave else sb_gi
-        dual_tag = " [DUAL_WAVE]" if sb_dual_wave else ""
-        with SessionLocal() as db:
-            if sb_carbs > 0:
-                uid_m = "MEAL-" + hashlib.sha1(f"{now_iso}|{sb_carbs}".encode()).hexdigest()[:10]
-                process_decoded_envelope(
-                    db,
-                    None,
-                    {
-                        "envelope_type": "metabolic_event",
-                        "payload": {
-                            "event_uid": uid_m,
-                            "timestamp": now_iso,
-                            "event_type": "MEAL",
-                            "carbs_g": sb_carbs,
-                            "glycemic_index_class": eff_gi,
-                            "notes": f"Logged with {sb_novo}U NovoRapid{dual_tag}",
-                        },
-                    },
-                )
-            if sb_novo > 0:
-                uid_i = "NOVO-" + hashlib.sha1(f"{now_iso}|{sb_novo}".encode()).hexdigest()[:10]
-                process_decoded_envelope(
-                    db,
-                    None,
-                    {
-                        "envelope_type": "metabolic_event",
-                        "payload": {
-                            "event_uid": uid_i,
-                            "timestamp": now_iso,
-                            "event_type": "INSULIN_LOG",
-                            "insulin_units": sb_novo,
-                            "insulin_kind": "RAPID",
-                            "insulin_brand": "NOVORAPID",
-                            "notes": f"NovoRapid bolus ({sb_carbs}g carbs){dual_tag}",
-                        },
-                    },
-                )
-        st.sidebar.success(f"Saved {sb_carbs:.0f} g carbs + {sb_novo:.1f} U NovoRapid.")
-        st.cache_data.clear()
-        st.rerun()
+        gi_code = "MEDIUM_GI"
 
-with st.sidebar.expander("💉 Log Rapid Insulin Only", expanded=False):
-    sb_novo_only = st.number_input(
-        "Logged NovoRapid taken (U)",
-        min_value=0.5,
-        max_value=40.0,
-        value=2.0,
-        step=0.5,
-        key="sb_novo_only_units",
-    )
-    sb_novo_mins_ago = st.number_input(
-        "Minutes ago (0 = just now)",
-        min_value=0,
-        max_value=360,
-        value=0,
-        step=5,
-        key="sb_novo_only_mins_ago",
-    )
-    sb_novo_note = st.text_input(
-        "Optional note",
-        value="",
-        placeholder="e.g., standalone bolus",
-        key="sb_novo_only_note",
-    )
-    if st.button("💾 Save Rapid Insulin Log", width="stretch", key="sb_btn_novo_only"):
-        ev_dt = datetime.now(timezone.utc) - timedelta(minutes=int(sb_novo_mins_ago))
-        ev_iso = ev_dt.isoformat()
-        uid_no = "NOVO-" + hashlib.sha1(f"{ev_iso}|{sb_novo_only}|ONLY".encode()).hexdigest()[:10]
-        note_clean = sb_novo_note.strip() or "Standalone NovoRapid bolus (0g carbs)"
-        with SessionLocal() as db:
+    # Strip parsed tokens to keep any descriptive food label (e.g., "toast")
+    cleaned_lbl = t
+    for m_obj in (carbs_m, novo_m, mins_m, hrs_m):
+        if m_obj:
+            cleaned_lbl = cleaned_lbl.replace(m_obj.group(0), " ")
+    cleaned_lbl = _re.sub(r"\bago\b", " ", cleaned_lbl, flags=_re.I)
+    cleaned_lbl = " ".join(cleaned_lbl.split()).strip(" -·,")
+    return {
+        "carbs": carbs_v,
+        "novo": novo_v,
+        "mins_ago": min(720, max(0, mins_v)),
+        "gi_code": gi_code,
+        "label": cleaned_lbl,
+    }
+
+
+def _commit_sidebar_meal_and_insulin_log(
+    carbs_g: float,
+    novo_u: float,
+    eff_gi: str,
+    mins_ago: int,
+    meal_ids=None,
+    meal_label: str = "",
+) -> None:
+    from app.dashboard.meal_catalog import increment_meal_usage
+    if meal_ids:
+        increment_meal_usage(meal_ids)
+    now_iso = (datetime.now(timezone.utc) - timedelta(minutes=int(mins_ago))).isoformat()
+    is_dual = eff_gi == "EXTENDED_DUAL"
+    dual_tag = " [DUAL_WAVE]" if is_dual else ""
+    label_prefix = f"{meal_label.strip()} — " if meal_label and meal_label.strip() else ""
+
+    with SessionLocal() as db:
+        if carbs_g > 0:
+            uid_m = "MEAL-" + hashlib.sha1(f"{now_iso}|{carbs_g}|{label_prefix}".encode()).hexdigest()[:10]
             process_decoded_envelope(
                 db,
                 None,
                 {
                     "envelope_type": "metabolic_event",
                     "payload": {
-                        "event_uid": uid_no,
-                        "timestamp": ev_iso,
-                        "event_type": "INSULIN_LOG",
-                        "insulin_units": float(sb_novo_only),
-                        "insulin_kind": "RAPID",
-                        "insulin_brand": "NOVORAPID",
-                        "notes": note_clean,
+                        "event_uid": uid_m,
+                        "timestamp": now_iso,
+                        "event_type": "MEAL",
+                        "carbs_g": float(carbs_g),
+                        "glycemic_index_class": eff_gi,
+                        "notes": f"{label_prefix}Logged with {novo_u:.1f}U NovoRapid{dual_tag}",
                     },
                 },
             )
+        if novo_u > 0:
+            uid_i = "NOVO-" + hashlib.sha1(f"{now_iso}|{novo_u}|{label_prefix}".encode()).hexdigest()[:10]
+            note_i = (
+                f"{label_prefix}NovoRapid bolus ({carbs_g:.0f}g carbs){dual_tag}"
+                if carbs_g > 0
+                else (f"{label_prefix}Standalone NovoRapid bolus (0g carbs)")
+            )
+            process_decoded_envelope(
+                db,
+                None,
+                {
+                    "envelope_type": "metabolic_event",
+                    "payload": {
+                        "event_uid": uid_i,
+                        "timestamp": now_iso,
+                        "event_type": "INSULIN_LOG",
+                        "insulin_units": float(novo_u),
+                        "insulin_kind": "RAPID",
+                        "insulin_brand": "NOVORAPID",
+                        "notes": note_i,
+                    },
+                },
+            )
+
+
+with st.sidebar.expander("🍽️ Log Meal & Rapid Insulin", expanded=False):
+    # A. Ultra-fast 1-line shorthand entry (optional)
+    sh_c1, sh_c2 = st.columns([3.1, 1.1], gap="small")
+    with sh_c1:
+        sb_shorthand = st.text_input(
+            "Quick shorthand",
+            value="",
+            placeholder="⚡ Type e.g. 45g 6u  or  toast 30g 3u 15m",
+            key="sb_quick_shorthand_txt",
+            label_visibility="collapsed",
+        )
+    with sh_c2:
+        sb_sh_go = st.button("Log ↵", key="sb_btn_shorthand_go", width="stretch", help="Instantly log shorthand text")
+    if sb_sh_go and sb_shorthand.strip():
+        parsed_sh = _parse_quick_shorthand(sb_shorthand)
+        if not parsed_sh:
+            st.warning("Include `g` for carbs and/or `u` for insulin (e.g. `45g 6u` or `30g 3u 15m`).")
+        else:
+            _commit_sidebar_meal_and_insulin_log(
+                carbs_g=parsed_sh["carbs"],
+                novo_u=parsed_sh["novo"],
+                eff_gi=parsed_sh["gi_code"],
+                mins_ago=parsed_sh["mins_ago"],
+                meal_label=parsed_sh["label"],
+            )
+            st.sidebar.success(
+                f"Saved {parsed_sh['carbs']:.0f} g carbs + {parsed_sh['novo']:.1f} U NovoRapid"
+                + (f" ({parsed_sh['mins_ago']}m ago)." if parsed_sh["mins_ago"] else ".")
+            )
+            st.cache_data.clear()
+            st.rerun()
+
+    # B. Mode-switched meal selector (⚡ Quick | 📚 Library | 📷 Photo)
+    from app.dashboard.meal_catalog import render_smart_meal_selector_sidebar
+    smart_sel = render_smart_meal_selector_sidebar()
+
+    # Sync GI pill automatically if a favorite, library item, or photo estimate just populated it
+    _pending_gi = st.session_state.pop("_sb_sync_gi_from_meal", None)
+    if _pending_gi and _pending_gi in _SB_CODE_TO_PILL:
+        st.session_state["sb_gi_pill_v2"] = _SB_CODE_TO_PILL[_pending_gi]
+
+    if smart_sel.has_selection and smart_sel.total_carbs_g is not None:
+        sb_carbs = float(smart_sel.total_carbs_g)
+    else:
+        st.caption("**Carbohydrates (g)** — tap preset or adjust:")
+        if "sb_quick_carbs_num" not in st.session_state:
+            st.session_state["sb_quick_carbs_num"] = 30
+        c_presets = [0, 15, 20, 30, 45, 60, 75]
+        cp_cols = st.columns(len(c_presets), gap="small")
+        for idx, cp_val in enumerate(c_presets):
+            with cp_cols[idx]:
+                if st.button(f"{cp_val}", key=f"sb_cp_btn_{cp_val}", width="stretch"):
+                    st.session_state.pop("sb_qfav_active_id", None)
+                    st.session_state["sb_quick_carbs_num"] = cp_val
+                    st.rerun()
+        sb_carbs = float(
+            st.number_input(
+                "Carbohydrates (g)",
+                min_value=0,
+                max_value=300,
+                step=5,
+                key="sb_quick_carbs_num",
+                label_visibility="collapsed",
+            )
+        )
+
+    # C. Unified 1-row Digestion Speed selector (replaces dropdown + separate pizza checkbox)
+    sb_gi_pill = st.radio(
+        "Digestion speed",
+        options=list(_SB_GI_PILLS.keys()),
+        index=0,
+        horizontal=True,
+        key="sb_gi_pill_v2",
+    )
+    eff_gi = _SB_GI_PILLS[sb_gi_pill]
+
+    # D. 1-Tap NovoRapid unit chips + 0.5 U fine-tune input (strictly user-entered, defaults to 0.0 U)
+    st.caption("**Logged NovoRapid taken (U)** — tap or fine-tune *(0 = none)*:")
+    if "sb_novo_meal_u_v2" not in st.session_state:
+        st.session_state["sb_novo_meal_u_v2"] = 0.0
+    u_presets = [0, 2, 3, 4, 6, 8]
+    up_cols = st.columns(len(u_presets), gap="small")
+    for idx, u_val in enumerate(u_presets):
+        with up_cols[idx]:
+            if st.button(f"{u_val}U", key=f"sb_up_btn_{u_val}", width="stretch"):
+                st.session_state["sb_novo_meal_u_v2"] = float(u_val)
+                st.rerun()
+    sb_novo = float(
+        st.number_input(
+            "Logged NovoRapid taken (U, 0 if none)",
+            min_value=0.0,
+            max_value=40.0,
+            step=0.5,
+            key="sb_novo_meal_u_v2",
+            label_visibility="collapsed",
+            help="Enter the actual rapid-acting dose you took (defaults to 0.0 U — Physion does not calculate doses).",
+        )
+    )
+
+    # E. Compact Timing selector (hides numeric input unless 'Custom' is chosen)
+    _TIME_PILLS = {"Now": 0, "15m": 15, "30m": 30, "1h": 60, "Custom": -1}
+    sb_when_lbl = st.radio(
+        "When",
+        options=list(_TIME_PILLS.keys()),
+        index=0,
+        horizontal=True,
+        key="sb_when_pill_v2",
+    )
+    if _TIME_PILLS[sb_when_lbl] >= 0:
+        sb_meal_mins_ago = _TIME_PILLS[sb_when_lbl]
+    else:
+        sb_meal_mins_ago = int(
+            st.number_input(
+                "Minutes ago",
+                min_value=0,
+                max_value=720,
+                value=45,
+                step=5,
+                key="sb_meal_mins_ago_custom",
+            )
+        )
+
+    btn_summary = f"💾 Save ({sb_carbs:.0f}g" + (f" + {sb_novo:g}U NovoRapid" if sb_novo > 0 else " meal") + (f" · {sb_meal_mins_ago}m ago)" if sb_meal_mins_ago > 0 else ")")
+    if st.button(btn_summary, width="stretch", type="primary", key="sb_btn_save_meal_v2"):
+        if sb_carbs <= 0 and sb_novo <= 0:
+            st.warning("Enter carbs > 0 g or NovoRapid > 0 U before saving.")
+        else:
+            _commit_sidebar_meal_and_insulin_log(
+                carbs_g=sb_carbs,
+                novo_u=sb_novo,
+                eff_gi=eff_gi,
+                mins_ago=sb_meal_mins_ago,
+                meal_ids=smart_sel.meal_ids,
+                meal_label=smart_sel.canonical_summary,
+            )
+            st.session_state.pop("sb_qfav_active_id", None)
+            st.session_state["sb_novo_meal_u_v2"] = 0.0
+            st.sidebar.success(f"Saved {sb_carbs:.0f} g carbs + {sb_novo:.1f} U NovoRapid.")
+            st.cache_data.clear()
+            st.rerun()
+
+with st.sidebar.expander("💉 Log Rapid Insulin Only", expanded=False):
+    st.caption("**Tap NovoRapid units** or fine-tune:")
+    if "sb_novo_only_units" not in st.session_state:
+        st.session_state["sb_novo_only_units"] = 2.0
+    ro_presets = [1, 2, 3, 4, 6, 8]
+    ro_cols = st.columns(len(ro_presets), gap="small")
+    for idx, ro_u in enumerate(ro_presets):
+        with ro_cols[idx]:
+            if st.button(f"{ro_u}U", key=f"sb_ro_btn_{ro_u}", width="stretch"):
+                st.session_state["sb_novo_only_units"] = float(ro_u)
+                st.rerun()
+    sb_novo_only = st.number_input(
+        "Logged NovoRapid taken (U)",
+        min_value=0.5,
+        max_value=40.0,
+        step=0.5,
+        key="sb_novo_only_units",
+        label_visibility="collapsed",
+    )
+    ro_when = st.radio(
+        "Timing",
+        options=["Now", "15m", "30m", "1h", "Custom"],
+        index=0,
+        horizontal=True,
+        key="sb_ro_when_pill",
+    )
+    sb_novo_mins_ago = (
+        {"Now": 0, "15m": 15, "30m": 30, "1h": 60}[ro_when]
+        if ro_when != "Custom"
+        else int(st.number_input("Minutes ago", min_value=0, max_value=360, value=20, step=5, key="sb_novo_only_mins_ago"))
+    )
+    sb_novo_note = st.text_input(
+        "Optional note",
+        value="",
+        placeholder="Optional note (e.g. correction)",
+        key="sb_novo_only_note",
+        label_visibility="collapsed",
+    )
+    if st.button(f"💾 Save {sb_novo_only:g}U NovoRapid", width="stretch", type="primary", key="sb_btn_novo_only"):
+        _commit_sidebar_meal_and_insulin_log(
+            carbs_g=0.0,
+            novo_u=float(sb_novo_only),
+            eff_gi="MEDIUM_GI",
+            mins_ago=sb_novo_mins_ago,
+            meal_label=sb_novo_note.strip(),
+        )
         st.sidebar.success(f"Saved {sb_novo_only:.1f} U NovoRapid.")
         st.cache_data.clear()
         st.rerun()

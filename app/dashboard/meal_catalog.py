@@ -447,6 +447,12 @@ def estimate_meal_from_photo(image_bytes: bytes, mime_type: str = "image/jpeg") 
 
 
 def render_smart_meal_selector_sidebar() -> SmartMealSelection:
+    """
+    Streamlined mode-switched sidebar meal selector:
+      - ⚡ Quick: 1-tap time-of-day favorite chips + quick carb presets
+      - 📚 Library: single searchable catalog (portion multiplier shown only when needed)
+      - 📷 Photo: direct AI carb vision without nested expanders
+    """
     active_p = current_aest_meal_period()
     catalog = fetch_sorted_meal_catalog(active_period=active_p)
 
@@ -457,179 +463,257 @@ def render_smart_meal_selector_sidebar() -> SmartMealSelection:
     for item in catalog:
         mid = int(item["id"])
         dual_icon = " 🍕" if item["is_dual_wave"] else ""
-        stars = f" · ★{item['usage_count']}" if item["usage_count"] > 0 else ""
+        stars = f" ★{item['usage_count']}" if int(item.get("usage_count", 0)) > 0 else ""
         lbl = f"{item['name']} ({int(item['carbs_g'])}g · {item['gi_tier'][0]}-GI{dual_icon}){stars}"
         by_id[mid] = item
         label_by_id[mid] = lbl
         id_by_label[lbl] = mid
 
-    # Group tabs — default automatically to current AEST meal window
-    group_defs = [
-        ("🌅 Breakfast", "Breakfast"),
-        ("🥪 Lunch", "Lunch"),
-        ("🍽️ Dinner", "Dinner"),
-        ("🍎 Snacks", "Snack"),
-        ("☕ Drinks", "Drinks & Rescue"),
-        ("🔗 Combos", "Combos"),
-        ("⭐ Top Picks", "FAV"),
-        ("📋 All", "ALL"),
-    ]
-    group_labels = [g[0] for g in group_defs]
-    group_map = dict(group_defs)
-    default_idx = next((i for i, (_, code) in enumerate(group_defs) if code == active_p), 0)
+    mode = st.radio(
+        "Entry method",
+        options=["⚡ Quick", "📚 Library", "📷 Photo"],
+        index=0,
+        horizontal=True,
+        key="sb_meal_entry_mode",
+        label_visibility="collapsed",
+    )
 
-    with st.expander("📷 Snap / Upload Meal Photo (AI Carbs)", expanded=False):
-        use_cam = st.toggle("Use device camera", value=False, key="sb_use_camera_toggle")
-        photo = (
-            st.camera_input("Take a photo of your plate", key="sb_meal_cam")
-            if use_cam
-            else st.file_uploader("Upload or snap meal photo", type=["jpg", "jpeg", "png", "webp"], key="sb_meal_file")
+    # ------------------------------------------------------------------
+    # MODE 1: ⚡ QUICK (1-tap window favorites + fast carb presets)
+    # ------------------------------------------------------------------
+    if mode == "⚡ Quick":
+        # Top 3 contextual favorites for current AEST meal window
+        fav_candidates = [
+            it for it in catalog
+            if (it.get("category") == active_p or it.get("meal_period") == active_p or int(it.get("usage_count", 0)) > 0)
+        ][:3]
+        if fav_candidates:
+            st.caption(f"⚡ **1-Tap {active_p} Usuals** *(or pick carbs below)*:")
+            fcols = st.columns(len(fav_candidates), gap="small")
+            for idx, fav in enumerate(fav_candidates):
+                short_nm = str(fav["name"]).split("(")[0].strip()
+                if len(short_nm) > 15:
+                    short_nm = short_nm[:14].rstrip() + "…"
+                btn_lbl = f"{short_nm}\n{int(fav['carbs_g'])}g"
+                with fcols[idx]:
+                    if st.button(btn_lbl, key=f"sb_qfav_{fav['id']}", width="stretch", help=f"{fav['name']} ({int(fav['carbs_g'])}g · {fav['gi_tier']} GI)"):
+                        st.session_state["sb_qfav_active_id"] = int(fav["id"])
+                        st.session_state["sb_quick_carbs_num"] = int(round(float(fav["carbs_g"])))
+                        st.session_state["_sb_sync_gi_from_meal"] = (
+                            "EXTENDED_DUAL" if fav["is_dual_wave"] else f"{fav['gi_tier']}_GI"
+                        )
+                        st.rerun()
+
+        active_fav_id = st.session_state.get("sb_qfav_active_id")
+        if active_fav_id and active_fav_id in by_id:
+            fav_it = by_id[active_fav_id]
+            c_info, c_clr = st.columns([3.2, 1.0])
+            with c_info:
+                st.caption(f"✅ **{fav_it['name']}** (`{int(fav_it['carbs_g'])}g`)")
+            with c_clr:
+                if st.button("✖ Clear", key="sb_clr_qfav", width="stretch"):
+                    st.session_state.pop("sb_qfav_active_id", None)
+                    st.rerun()
+            # Keep active favorite bound unless user manually changes carbs away from it
+            cur_c = float(st.session_state.get("sb_quick_carbs_num", int(round(float(fav_it["carbs_g"])))))
+            if abs(cur_c - float(fav_it["carbs_g"])) < 0.5:
+                return SmartMealSelection(
+                    True,
+                    float(round(float(fav_it["carbs_g"]))),
+                    str(fav_it["gi_tier"]),
+                    bool(fav_it["is_dual_wave"]),
+                    [int(fav_it["id"])],
+                    str(fav_it["name"]),
+                )
+
+        return SmartMealSelection(False, None, "MEDIUM", False, [], "")
+
+    # ------------------------------------------------------------------
+    # MODE 2: 📚 LIBRARY (Searchable catalog + conditional portion + teach)
+    # ------------------------------------------------------------------
+    if mode == "📚 Library":
+        group_defs = [
+            ("📋 All", "ALL"),
+            (f"🕒 {active_p}", active_p),
+            ("⭐ Top", "FAV"),
+            ("🌅 Bfast", "Breakfast"),
+            ("🥪 Lunch", "Lunch"),
+            ("🍽️ Dinner", "Dinner"),
+            ("🍎 Snack", "Snack"),
+            ("☕ Drink", "Drinks & Rescue"),
+            ("🔗 Combo", "Combos"),
+        ]
+        # Deduplicate active_p if already in standard list
+        seen_codes = set()
+        dedup_groups = []
+        for gl, gc in group_defs:
+            if gc not in seen_codes:
+                seen_codes.add(gc)
+                dedup_groups.append((gl, gc))
+
+        g_labels = [g[0] for g in dedup_groups]
+        g_map = dict(dedup_groups)
+        chosen_grp = st.selectbox(
+            "Filter group (or leave on All and type to search)",
+            options=g_labels,
+            index=0,
+            key="sb_meal_group_filter_v2",
+            label_visibility="collapsed",
         )
-        if photo is not None:
-            if not use_cam:
-                st.image(photo, width="stretch")
-            if st.button("🤖 Derive Carbs from Photo", width="stretch", key="sb_btn_est_photo"):
-                st.session_state["sb_photo_est"] = estimate_meal_from_photo(
-                    photo.getvalue(), mime_type=getattr(photo, "type", None) or "image/jpeg"
-                )
-        est = st.session_state.get("sb_photo_est")
-        if est:
-            if est.get("status") == "placeholder":
-                st.info(est["message"])
-            elif est.get("status") == "error":
-                st.warning(est["message"])
-            else:
-                st.success(
-                    f"**{est['canonical_name']}** · ~**{est['carbs_g']:.0f} g** "
-                    f"({est['gi_tier']} GI{' · 🍕 Dual-Wave' if est['is_dual_wave'] else ''}) · Conf: {est['confidence']}"
-                )
-                if est.get("item_breakdown"):
-                    st.caption(est["item_breakdown"])
-            p_name = st.text_input("Library meal name", value=str(est.get("canonical_name", "")), key="sb_ph_name")
-            cat_opts = ["Breakfast", "Lunch", "Dinner", "Snack", "Drinks & Rescue", "Combos"]
-            def_cat = est.get("meal_period", active_p)
-            p_cat = st.selectbox("Save under group", cat_opts, index=cat_opts.index(def_cat) if def_cat in cat_opts else 3, key="sb_ph_cat")
-            p_carbs = st.select_slider(
-                "Derived carbs (g)",
-                options=list(range(5, 185, 5)),
-                value=int(min(180, max(5, round(float(est.get("carbs_g", 35.0)) / 5.0) * 5))),
-                key="sb_ph_carbs",
+        grp_code = g_map[chosen_grp]
+
+        prev_picked: List[str] = [
+            lbl for lbl in st.session_state.get("sb_smart_meal_picks", []) if lbl in id_by_label
+        ]
+        filtered_labels: List[str] = []
+        for item in catalog:
+            mid = int(item["id"])
+            lbl = label_by_id[mid]
+            cat = item.get("category") or item.get("meal_period", "Snack")
+            include = (
+                grp_code == "ALL"
+                or (grp_code == "FAV" and int(item.get("usage_count", 0)) > 0)
+                or (grp_code == cat)
+                or (grp_code in ("Breakfast", "Lunch", "Dinner", "Snack") and item.get("meal_period") == grp_code)
             )
-            if st.button("➕ Save Photo Meal to My Library", width="stretch", key="sb_save_photo_meal") and p_name.strip():
-                period_for_cat = p_cat if p_cat in ("Breakfast", "Lunch", "Dinner", "Snack") else active_p
-                upsert_meal_in_catalog(
-                    p_name,
-                    float(p_carbs),
-                    str(est.get("gi_tier", "MEDIUM")),
-                    bool(est.get("is_dual_wave", False)),
-                    period_for_cat,
-                    category=p_cat,
-                )
-                st.session_state.pop("sb_photo_est", None)
-                st.rerun()
+            if include or lbl in prev_picked:
+                filtered_labels.append(lbl)
+        if not filtered_labels:
+            filtered_labels = list(id_by_label.keys())
 
-        if st.session_state.get("sb_photo_ai_logs"):
-            with st.expander("🔍 View Photo AI Log Trace", expanded=False):
-                st.code("\n".join(st.session_state["sb_photo_ai_logs"][-10:]), language="text")
-
-    with st.expander("➕ Teach Library a New Regular Meal", expanded=False):
-        n_name = st.text_input("Canonical meal title", placeholder="e.g. Brookfarm Macadamia Porridge", key="sb_new_m_name")
-        cat_opts = ["Breakfast", "Lunch", "Dinner", "Snack", "Drinks & Rescue", "Combos"]
-        n_cat = st.selectbox("Meal group", cat_opts, index=cat_opts.index(active_p) if active_p in cat_opts else 3, key="sb_new_m_cat")
-        n_carbs = st.select_slider("Standard serve carbs (g)", options=list(range(5, 185, 5)), value=35, key="sb_new_m_carbs")
-        n_gi = st.selectbox("Digestion speed (GI)", ["LOW", "MEDIUM", "HIGH"], index=1, key="sb_new_m_gi")
-        n_dual = st.checkbox("High fat/protein (Dual-Wave delayed tail)", value=False, key="sb_new_m_dual")
-        if st.button("💾 Save to Meal Library", width="stretch", key="sb_btn_save_lib") and n_name.strip():
-            period_for_cat = n_cat if n_cat in ("Breakfast", "Lunch", "Dinner", "Snack") else active_p
-            upsert_meal_in_catalog(n_name, float(n_carbs), n_gi, n_dual, period_for_cat, category=n_cat)
-            st.success(f"Added '{n_name.strip()}' ({n_carbs}g) to {n_cat}!")
-            st.rerun()
-
-    st.caption(f"🍽️ **Quick Meal Library** *(active window: {active_p})*")
-    chosen_grp_lbl = st.selectbox(
-        "1️⃣ Filter Meal Group",
-        options=group_labels,
-        index=default_idx,
-        key="sb_meal_group_filter",
-    )
-    grp_code = group_map[chosen_grp_lbl]
-
-    # Keep previously picked items visible in options even when switching group tabs to add a drink/side!
-    prev_picked_labels: List[str] = [
-        lbl for lbl in st.session_state.get("sb_smart_meal_picks", []) if lbl in id_by_label
-    ]
-
-    filtered_labels: List[str] = []
-    for item in catalog:
-        mid = int(item["id"])
-        lbl = label_by_id[mid]
-        cat = item.get("category") or item.get("meal_period", "Snack")
-        include = (
-            grp_code == "ALL"
-            or (grp_code == "FAV" and int(item.get("usage_count", 0)) > 0)
-            or (grp_code == cat)
-            or (grp_code in ("Breakfast", "Lunch", "Dinner", "Snack") and item.get("meal_period") == grp_code and cat != "Drinks & Rescue")
+        picked = st.multiselect(
+            "Type to search or pick meal(s)",
+            options=filtered_labels,
+            default=prev_picked,
+            placeholder="🔍 Search e.g. Porridge, Toast, Coffee...",
+            key="sb_smart_meal_picks",
         )
-        if include or lbl in prev_picked_labels:
-            filtered_labels.append(lbl)
 
-    # Fallback to All if a group (e.g. Combos or Top Picks) has 0 items yet
-    if not filtered_labels:
-        st.caption("*(No items in this group yet — showing all meals)*")
-        filtered_labels = list(id_by_label.keys())
+        selection = SmartMealSelection(False, None, "MEDIUM", False, [], "")
+        if picked:
+            portion_options = {
+                "0.5× Half": 0.5,
+                "0.75× Light": 0.75,
+                "1.0× Standard": 1.0,
+                "1.25× Generous": 1.25,
+                "1.5× Large": 1.5,
+                "2.0× Double": 2.0,
+            }
+            portion_lbl = st.selectbox(
+                "Portion size",
+                list(portion_options.keys()),
+                index=2,
+                key="sb_smart_portion_v2",
+            )
+            mult = portion_options[portion_lbl]
 
-    picked = st.multiselect(
-        f"2️⃣ Select from {chosen_grp_lbl} ({len(filtered_labels)} items)",
-        options=filtered_labels,
-        default=prev_picked_labels,
-        key="sb_smart_meal_picks",
-    )
+            total_c = 0.0
+            gi_pairs: List[Tuple[str, float]] = []
+            any_dual = False
+            m_ids: List[int] = []
+            names: List[str] = []
+            for lbl in picked:
+                it = by_id[id_by_label[lbl]]
+                item_c = float(it["carbs_g"]) * mult
+                total_c += item_c
+                gi_pairs.append((str(it["gi_tier"]), item_c))
+                any_dual = any_dual or bool(it["is_dual_wave"])
+                m_ids.append(int(it["id"]))
+                names.append(str(it["name"]))
+            rounded_total = float(round(total_c))
+            blended_gi = _blend_gi_tiers(gi_pairs)
+            combo_title = " + ".join(names)
+            selection = SmartMealSelection(True, rounded_total, blended_gi, any_dual, m_ids, combo_title)
 
-    portion_options = {
-        "0.5× (Half serve)": 0.5,
-        "0.75× (Light serve)": 0.75,
-        "1.0× (Standard serve)": 1.0,
-        "1.25× (Generous serve)": 1.25,
-        "1.5× (Large serve)": 1.5,
-        "2.0× (Double serve)": 2.0,
-    }
-    portion_lbl = st.selectbox("3️⃣ Portion multiplier", list(portion_options.keys()), index=2, key="sb_smart_portion")
-    mult = portion_options[portion_lbl]
-
-    selection = SmartMealSelection(False, None, "MEDIUM", False, [], "")
-    if picked:
-        total_c = 0.0
-        gi_pairs: List[Tuple[str, float]] = []
-        any_dual = False
-        m_ids: List[int] = []
-        names: List[str] = []
-        for lbl in picked:
-            it = by_id[id_by_label[lbl]]
-            item_c = float(it["carbs_g"]) * mult
-            total_c += item_c
-            gi_pairs.append((str(it["gi_tier"]), item_c))
-            any_dual = any_dual or bool(it["is_dual_wave"])
-            m_ids.append(int(it["id"]))
-            names.append(str(it["name"]))
-        rounded_total = float(round(total_c))
-        blended_gi = _blend_gi_tiers(gi_pairs)
-        combo_title = " + ".join(names)
-        selection = SmartMealSelection(True, rounded_total, blended_gi, any_dual, m_ids, combo_title)
-        st.success(f"**{rounded_total:.0f} g carbs** · **{blended_gi} GI**{' · 🍕 Dual-Wave' if any_dual else ''}")
-
-        # 1-Tap "Save as Reusable Combo" whenever 2+ items are combined
-        if len(picked) >= 2:
-            if st.button("🔗 Save Picked Items as 1-Tap Combo", width="stretch", key="sb_save_combo_btn"):
-                short_combo = ("Combo: " + combo_title)[:118]
-                upsert_meal_in_catalog(
-                    name=short_combo,
-                    carbs_g=rounded_total,
-                    gi_tier=blended_gi,
-                    is_dual_wave=any_dual,
-                    meal_period=active_p,
-                    category="Combos",
+            # Sync GI pill automatically when library selection changes
+            sig = f"{m_ids}|{mult}"
+            if st.session_state.get("_sb_last_lib_sig") != sig:
+                st.session_state["_sb_last_lib_sig"] = sig
+                st.session_state["_sb_sync_gi_from_meal"] = (
+                    "EXTENDED_DUAL" if any_dual else f"{blended_gi}_GI"
                 )
-                st.toast(f"Saved '{short_combo}' ({rounded_total:.0f}g) under 🔗 Combos!")
+
+            st.caption(
+                f"✅ **{rounded_total:.0f} g carbs** · **{blended_gi} GI**"
+                + (" · 🍕 High-Fat Tail" if any_dual else "")
+            )
+            if len(picked) >= 2:
+                if st.button("🔗 Save as 1-Tap Combo", width="stretch", key="sb_save_combo_btn"):
+                    short_combo = ("Combo: " + combo_title)[:118]
+                    upsert_meal_in_catalog(
+                        name=short_combo,
+                        carbs_g=rounded_total,
+                        gi_tier=blended_gi,
+                        is_dual_wave=any_dual,
+                        meal_period=active_p,
+                        category="Combos",
+                    )
+                    st.toast(f"Saved '{short_combo}' ({rounded_total:.0f}g)!")
+                    st.rerun()
+
+        with st.popover("➕ Teach New Regular Meal", use_container_width=True):
+            n_name = st.text_input("Meal title", placeholder="e.g. Brookfarm Macadamia Porridge", key="sb_new_m_name")
+            cat_opts = ["Breakfast", "Lunch", "Dinner", "Snack", "Drinks & Rescue", "Combos"]
+            n_cat = st.selectbox("Group", cat_opts, index=cat_opts.index(active_p) if active_p in cat_opts else 3, key="sb_new_m_cat")
+            n_carbs = st.number_input("Standard serve carbs (g)", min_value=0, max_value=250, value=35, step=5, key="sb_new_m_carbs_v2")
+            n_gi = st.selectbox("Digestion speed", ["LOW", "MEDIUM", "HIGH"], index=1, key="sb_new_m_gi")
+            n_dual = st.checkbox("🍕 High-fat / protein delayed tail", value=False, key="sb_new_m_dual")
+            if st.button("💾 Save to Library", width="stretch", key="sb_btn_save_lib") and n_name.strip():
+                period_for_cat = n_cat if n_cat in ("Breakfast", "Lunch", "Dinner", "Snack") else active_p
+                upsert_meal_in_catalog(n_name, float(n_carbs), n_gi, n_dual, period_for_cat, category=n_cat)
+                st.success(f"Added '{n_name.strip()}' ({n_carbs}g)!")
                 st.rerun()
 
-    return selection
+        return selection
+
+    # ------------------------------------------------------------------
+    # MODE 3: 📷 PHOTO (Direct camera/upload -> immediate apply or save)
+    # ------------------------------------------------------------------
+    use_cam = st.toggle("Use device camera", value=False, key="sb_use_camera_toggle")
+    photo = (
+        st.camera_input("Snap plate", key="sb_meal_cam")
+        if use_cam
+        else st.file_uploader("Upload meal photo", type=["jpg", "jpeg", "png", "webp"], key="sb_meal_file")
+    )
+    if photo is not None:
+        if not use_cam:
+            st.image(photo, width="stretch")
+        if st.button("🤖 Estimate Carbs from Photo", width="stretch", key="sb_btn_est_photo"):
+            st.session_state["sb_photo_est"] = estimate_meal_from_photo(
+                photo.getvalue(), mime_type=getattr(photo, "type", None) or "image/jpeg"
+            )
+
+    est = st.session_state.get("sb_photo_est")
+    if est:
+        if est.get("status") in ("placeholder", "error"):
+            st.warning(est.get("message", "Photo estimation unavailable."))
+        else:
+            est_c = float(round(float(est.get("carbs_g", 35.0))))
+            est_gi = str(est.get("gi_tier", "MEDIUM")).upper()
+            est_dual = bool(est.get("is_dual_wave", False))
+            est_name = str(est.get("canonical_name", "Photo Meal")).strip()
+            st.success(
+                f"**{est_name}** · **about {est_c:.0f} g** "
+                f"({est_gi} GI{' · 🍕 High-Fat' if est_dual else ''})"
+            )
+            if est.get("item_breakdown"):
+                st.caption(est["item_breakdown"])
+
+            st.session_state["_sb_sync_gi_from_meal"] = (
+                "EXTENDED_DUAL" if est_dual else f"{est_gi}_GI"
+            )
+            with st.popover("➕ Optional: Save Photo Meal to Library", use_container_width=True):
+                p_name = st.text_input("Meal name", value=est_name, key="sb_ph_name")
+                cat_opts = ["Breakfast", "Lunch", "Dinner", "Snack", "Drinks & Rescue", "Combos"]
+                def_cat = est.get("meal_period", active_p)
+                p_cat = st.selectbox("Group", cat_opts, index=cat_opts.index(def_cat) if def_cat in cat_opts else 2, key="sb_ph_cat")
+                p_carbs = st.number_input("Carbs (g)", min_value=5, max_value=250, value=int(est_c), step=5, key="sb_ph_carbs_v2")
+                if st.button("💾 Save to Library", width="stretch", key="sb_save_photo_meal") and p_name.strip():
+                    period_for_cat = p_cat if p_cat in ("Breakfast", "Lunch", "Dinner", "Snack") else active_p
+                    upsert_meal_in_catalog(p_name, float(p_carbs), est_gi, est_dual, period_for_cat, category=p_cat)
+                    st.toast(f"Saved '{p_name}' ({p_carbs}g) to Library!")
+                    st.rerun()
+
+            return SmartMealSelection(True, est_c, est_gi, est_dual, [], f"Photo: {est_name}")
+
+    return SmartMealSelection(False, None, "MEDIUM", False, [], "")
