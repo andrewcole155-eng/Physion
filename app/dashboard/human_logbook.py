@@ -134,7 +134,7 @@ def _build_cgm_lookup_arrays(cgm_export_df: pd.DataFrame) -> Tuple[np.ndarray, n
     if not valid.any():
         return np.array([], dtype=np.float64), np.array([], dtype=np.float64)
 
-    epochs = (utc_s[valid].astype("int64") // 10**9).to_numpy(dtype=np.float64)
+    epochs = (utc_s[valid] - pd.Timestamp("1970-01-01", tz="UTC")).dt.total_seconds().to_numpy(dtype=np.float64)
     vals = g_s[valid].to_numpy(dtype=np.float64)
     order = np.argsort(epochs)
     return epochs[order], vals[order]
@@ -519,7 +519,7 @@ def pair_and_format_metabolic_events(
                     "Carbs (g)": carbs_disp,
                     "GI Class": gi_disp,
                     "Sensor @ Event": _fmt_dual_glucose(g_at),
-                    "+2h Glucose": _fmt_dual_glucose(g_2h, delta_from_mmol=g_at),
+                    "+2h Glucose": (_fmt_dual_glucose(g_2h, delta_from_mmol=g_at) if g_2h is not None else (f"⏳ Due {(anchor_aest + pd.Timedelta(hours=2)).strftime('%H:%M')}" if (anchor_utc + pd.Timedelta(minutes=110)) > pd.Timestamp.now(tz="UTC") else "—")),
                     "Notes": note_disp,
                     "UTC Timestamp": anchor_utc.strftime("%Y-%m-%d %H:%M:%S UTC"),
                 }
@@ -580,7 +580,7 @@ def pair_and_format_metabolic_events(
                     "Carbs (g)": carbs_disp,
                     "GI Class": gi_disp,
                     "Sensor @ Event": _fmt_dual_glucose(g_at),
-                    "+2h Glucose": _fmt_dual_glucose(g_2h, delta_from_mmol=g_at) if k_i != "BASAL" else _fmt_dual_glucose(g_2h),
+                    "+2h Glucose": ((_fmt_dual_glucose(g_2h, delta_from_mmol=g_at) if k_i != "BASAL" else _fmt_dual_glucose(g_2h)) if g_2h is not None else (f"⏳ Due {(anchor_aest + pd.Timedelta(hours=2)).strftime('%H:%M')}" if (anchor_utc + pd.Timedelta(minutes=110)) > pd.Timestamp.now(tz="UTC") else "—")),
                     "Notes": note_disp,
                     "UTC Timestamp": anchor_utc.strftime("%Y-%m-%d %H:%M:%S UTC"),
                 }
