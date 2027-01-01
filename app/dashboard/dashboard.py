@@ -619,7 +619,7 @@ def _commit_sidebar_meal_and_insulin_log(
                         "timestamp": now_iso,
                         "event_type": "MEAL",
                         "carbs_g": float(carbs_g),
-                        "glycemic_index_class": eff_gi,
+                        "glycemic_index_class": eff_gi if eff_gi in ("LOW_GI", "MEDIUM_GI", "HIGH_GI") else "MEDIUM_GI",
                         "notes": f"{label_prefix}Logged with {novo_u:.1f}U NovoRapid{dual_tag}",
                     },
                 },

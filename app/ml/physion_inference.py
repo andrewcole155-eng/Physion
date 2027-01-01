@@ -197,7 +197,7 @@ class PhysionGNNInferenceEngine:
         self._kinematic_blend_w: float = 0.0
         self._model_version: str = "PhysionSTGNN-v4.0-11Node-Physics"
         self._reload_if_needed()
-        self._model_version = 'PhysionSTGNN-v4.3-ACI-RegimeCalibrated'
+        self._model_version = 'PhysionSTGNN-v4.3.1-ACI-RegimeCalibrated'
 
     def _reload_if_needed(self) -> None:
         if os.path.exists(self.model_path):
@@ -477,6 +477,7 @@ class PhysionGNNInferenceEngine:
         db: Session,
         tenant_id: str = "DEMO-ORG",
         prefer_real_cgm: bool = True,
+        skip_audit_write: bool = False,
     ) -> dict:
         self._reload_if_needed()
 
@@ -541,30 +542,34 @@ class PhysionGNNInferenceEngine:
         qa_score = float((latest.get("NODE-10") or {}).get("filament_qa_score") or 0.95)
         aest_hr = anchor_ts_utc.astimezone(AEST_TZ).hour + anchor_ts_utc.astimezone(AEST_TZ).minute / 60.0
         carb_rate = float((latest.get("NODE-03") or {}).get("carb_absorption_g_min") or 0.0)
+        node04 = latest.get("NODE-04") or {}
         rapid_iob = float(
-            (latest.get("NODE-04") or {}).get("iob_units")
-            or (latest.get("NODE-04") or {}).get("active_insulin_units")
+            node04.get("novorapid_iob_u")
+            or node04.get("active_insulin_u")
+            or node04.get("iob_units")
+            or node04.get("active_insulin_units")
             or 0.0
         )
-        is_basal_cruising = (carb_rate < 0.01) and (rapid_iob < 0.15)
-        is_falling_toward_hypo = (curr_g < 5.2) and (roc_10 < -0.025)
+        is_basal_cruising = (carb_rate < 0.01) and (rapid_iob < 0.15) and (abs(roc_10) < 0.025)
+        is_falling_toward_hypo = (curr_g < 5.2) and (roc_10 < -0.025) and (carb_rate < 0.02)
         aci_mults = self._get_aci_band_multipliers(db, tenant_id)
 
         forecasts: Dict[str, Dict[str, float]] = {}
         bw_base = max(0.0, min(0.5, self._kinematic_blend_w))
+        cruise_bw_by_idx = (0.55, 0.35, 0.15)
+        hypo_bw_by_idx = (0.65, 0.50, 0.35)
         for h_idx, horizon_min in enumerate(FORECAST_HORIZONS_MIN):
             raw_p10 = float(q_mmol[0, h_idx, 0].item())
             raw_p50 = float(q_mmol[0, h_idx, 1].item())
             raw_p90 = float(q_mmol[0, h_idx, 2].item())
             kin_p50 = max(1.8, min(28.0, curr_g + self._kinematic_alphas[h_idx] * roc_10 * float(horizon_min)))
 
-            # v4.3 Regime-Gated Kinematic Shrinkage:
-            # - Falling toward hypo: resist upward mean-reversion toward ~6.5 mmol/L
-            # - Basal cruising (>2h post-meal/bolus): damp upward neural drift toward kinematic anchor
+            # v4.3.1 Horizon-Tapered Regime-Gated Kinematic Shrinkage:
+            # - Strong short-horizon kinematic anchor (15m), tapering at 30m/60m so STGNN captures delayed tails
             if is_falling_toward_hypo:
-                bw_eff = max(bw_base, 0.65)
+                bw_eff = max(bw_base, hypo_bw_by_idx[h_idx])
             elif is_basal_cruising:
-                bw_eff = max(bw_base, 0.65)
+                bw_eff = max(bw_base, cruise_bw_by_idx[h_idx])
             else:
                 bw_eff = bw_base
 
@@ -598,11 +603,13 @@ class PhysionGNNInferenceEngine:
         if "IMPENDING_HYPO_30M" in raw_scores:
             raw_scores["IMPENDING_HYPO_30M"] = max(0.01, p_hypo * (1.35 if roc_10 < -0.04 else 1.0))
         if "SENSOR_COMPRESSION_ARTIFACT" in raw_scores:
-            # v4.3 Nocturnal guard: compression lows occur primarily while lying down (22:00-07:00 AEST)
+            # v4.3.1 Nocturnal + physiological glucose ceiling: compression lows are false low plunges (<6.5 mmol/L)
             is_overnight = (aest_hr >= 22.0) or (aest_hr <= 7.0)
-            day_attenuation = 1.0 if (is_overnight or qa_score < 0.55) else 0.25
+            day_attenuation = 1.0 if (is_overnight or (qa_score < 0.45 and curr_g < 5.8)) else 0.25
+            glucose_ceiling = 1.0 if curr_g <= 5.8 else (0.35 if curr_g <= 6.8 else 0.03)
+            drop_gate = 1.5 if roc_10 < -0.08 else (0.6 if roc_10 < -0.015 else 0.15)
             raw_scores["SENSOR_COMPRESSION_ARTIFACT"] = max(
-                0.01, (1.0 - qa_score) * (1.5 if roc_10 < -0.08 else 0.6) * day_attenuation
+                0.01, (1.0 - qa_score) * drop_gate * day_attenuation * glucose_ceiling
             )
         if "DAWN_PHENOMENON" in raw_scores:
             in_dawn = 1.0 if (4.0 <= aest_hr <= 8.5 and carb_rate < 0.05 and roc_10 > -0.01) else 0.04
@@ -647,7 +654,7 @@ class PhysionGNNInferenceEngine:
         # 6. Persist & reconcile out-of-sample forecast ledger against physical NODE-01 CGM readings
         # Only log audit rows when anchored near live physical time (within last 20 minutes)
         age_sec = abs((datetime.now(timezone.utc) - anchor_ts_utc).total_seconds())
-        if prefer_real_cgm and age_sec <= 1200.0:
+        if (not skip_audit_write) and prefer_real_cgm and age_sec <= 1200.0:
             try:
                 from app.ml.forecast_audit import record_and_reconcile_stgnn_forecasts
 
