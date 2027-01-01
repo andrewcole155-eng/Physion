@@ -1436,8 +1436,10 @@ def _render_active_workspace() -> None:
 
     # 5. DUAL-UNIT EXPORT & METABOLIC EVENT LOG
     else:
+        # Console 5 manages its own date-range selector; always load full stored CGM history so multi-week events match
+        c5_full_cgm_df = load_cgm_dataframe(active_tenant, limit=500000, origin_filter=origin_filter)
         render_human_centred_logbook_console5(
-            cgm_df=cgm_df,
+            cgm_df=c5_full_cgm_df,
             SessionLocal=SessionLocal,
             active_tenant=active_tenant,
             local_scope={**globals(), **locals()},
