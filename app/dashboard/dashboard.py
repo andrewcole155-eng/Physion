@@ -598,6 +598,7 @@ def _commit_sidebar_meal_and_insulin_log(
     meal_ids=None,
     meal_label: str = "",
 ) -> None:
+    st.session_state.pop("_sb_stgnn_bolus_ctx", None)
     from app.dashboard.meal_catalog import increment_meal_usage
     if meal_ids:
         increment_meal_usage(meal_ids)
@@ -728,29 +729,221 @@ with st.sidebar.expander("🍽️ Log Meal & Rapid Insulin", expanded=False):
     )
     eff_gi = _SB_GI_PILLS[sb_gi_pill]
 
-    # D. Auto-prepopulate NovoRapid at 1 U : 10 g when meal/carbs change, while allowing 0 U override anytime
-    _ICR_GRAMS_PER_UNIT = 10.0
+    # D. STGNN- & CGM-aware NovoRapid auto-calculator with Morning vs. Daytime profiles (editable to 0 U anytime)
+    import json as _sb_json
+    import time as _sb_time
+    from pathlib import Path as _SbPath
+    from zoneinfo import ZoneInfo as _SbZoneInfo
+
+    _BOLUS_CFG_PATH = _SbPath("data/exports/bolus_profile.json")
+    _DEFAULT_BOLUS_CFG = {
+        "morning_end_hour": 11,
+        "morning_icr": 10.0,
+        "morning_isf": 1.5,
+        "morning_target": 6.0,
+        "day_icr": 10.0,
+        "day_isf": 1.8,
+        "day_target": 6.0,
+        "pen_step": 1.0,
+        "include_stgnn_corr": True,
+    }
+    if "_sb_bolus_cfg" not in st.session_state:
+        _loaded_bcfg = dict(_DEFAULT_BOLUS_CFG)
+        try:
+            if _BOLUS_CFG_PATH.exists():
+                _loaded_bcfg.update(_sb_json.loads(_BOLUS_CFG_PATH.read_text("utf-8")))
+        except Exception:
+            pass
+        st.session_state["_sb_bolus_cfg"] = _loaded_bcfg
+    _bcfg = st.session_state["_sb_bolus_cfg"]
+
+    _aest_now = datetime.now(_SbZoneInfo("Australia/Brisbane"))
+    _is_morning = 5 <= _aest_now.hour < int(_bcfg.get("morning_end_hour", 11))
+    _prof_label = "🌅 Morning" if _is_morning else "☀️ Daytime"
+    _active_icr = float(_bcfg["morning_icr"] if _is_morning else _bcfg["day_icr"])
+    _active_isf = float(_bcfg["morning_isf"] if _is_morning else _bcfg["day_isf"])
+    _active_target = float(_bcfg["morning_target"] if _is_morning else _bcfg["day_target"])
+    _pen_step = float(_bcfg.get("pen_step", 1.0))
+
     _is_hypo_rescue = bool(
         smart_sel.canonical_summary
         and any(w in smart_sel.canonical_summary.lower() for w in ("hypo", "rescue", "jelly bean"))
     )
     _auto_icr_on = st.toggle(
-        "Auto-fill 1U : 10g carbs (editable to 0U)",
+        "Auto-fill insulin (Carbs + STGNN glucose correction)",
         value=True,
         key="sb_auto_icr_1to10_toggle",
-        help="Defaults NovoRapid to 1 U per 10 g carbs when you pick a meal, and lets you tap 0U or type 0 anytime to log food/drink without insulin.",
+        help="Calculates meal carbs + live CGM/STGNN trajectory correction (minus active IOB). Editable to 0U anytime.",
     )
 
-    # Stable signature of ONLY the selected meal/carbs (so manual edits to 0U are never overwritten)
-    _sorted_mids = tuple(sorted(int(x) for x in (smart_sel.meal_ids or [])))
-    _carb_sig = f"{st.session_state.get('sb_meal_entry_mode', '⚡ Quick')}|{_sorted_mids}|{smart_sel.canonical_summary}|{sb_carbs:.1f}"
+    with st.expander(f"⚙️ Bolus Ratios ({_prof_label}: 1:{_active_icr:g}g · ISF {_active_isf:g} · Target {_active_target:g})", expanded=False):
+        _use_corr = st.checkbox(
+            "Include live CGM + STGNN trajectory correction",
+            value=bool(_bcfg.get("include_stgnn_corr", True)),
+            key="sb_bcfg_inc_corr",
+        )
+        _bc1, _bc2 = st.columns(2, gap="small")
+        with _bc1:
+            st.caption("**🌅 Morning (05–11h)**")
+            _m_icr = st.number_input("ICR (g/U)", 3.0, 40.0, float(_bcfg["morning_icr"]), 0.5, key="sb_bcfg_m_icr")
+            _m_isf = st.number_input("ISF (mmol/U)", 0.3, 10.0, float(_bcfg["morning_isf"]), 0.1, key="sb_bcfg_m_isf")
+            _m_tgt = st.number_input("Target (mmol)", 4.5, 9.0, float(_bcfg["morning_target"]), 0.2, key="sb_bcfg_m_tgt")
+        with _bc2:
+            st.caption("**☀️ Daytime (11–05h)**")
+            _d_icr = st.number_input("ICR (g/U) ", 3.0, 40.0, float(_bcfg["day_icr"]), 0.5, key="sb_bcfg_d_icr")
+            _d_isf = st.number_input("ISF (mmol/U) ", 0.3, 10.0, float(_bcfg["day_isf"]), 0.1, key="sb_bcfg_d_isf")
+            _d_tgt = st.number_input("Target (mmol) ", 4.5, 9.0, float(_bcfg["day_target"]), 0.2, key="sb_bcfg_d_tgt")
+        _p_step = st.radio(
+            "Pen rounding step",
+            options=[1.0, 0.5],
+            index=0 if float(_bcfg.get("pen_step", 1.0)) >= 0.9 else 1,
+            format_func=lambda x: f"{x:g} U",
+            horizontal=True,
+            key="sb_bcfg_pstep",
+        )
+        _new_bcfg = {
+            "morning_end_hour": 11,
+            "morning_icr": float(_m_icr),
+            "morning_isf": float(_m_isf),
+            "morning_target": float(_m_tgt),
+            "day_icr": float(_d_icr),
+            "day_isf": float(_d_isf),
+            "day_target": float(_d_tgt),
+            "pen_step": float(_p_step),
+            "include_stgnn_corr": bool(_use_corr),
+        }
+        if _new_bcfg != _bcfg:
+            st.session_state["_sb_bolus_cfg"] = _new_bcfg
+            _bcfg = _new_bcfg
+            try:
+                _BOLUS_CFG_PATH.parent.mkdir(parents=True, exist_ok=True)
+                _BOLUS_CFG_PATH.write_text(_sb_json.dumps(_new_bcfg, indent=2), "utf-8")
+            except Exception:
+                pass
+            _active_icr = float(_bcfg["morning_icr"] if _is_morning else _bcfg["day_icr"])
+            _active_isf = float(_bcfg["morning_isf"] if _is_morning else _bcfg["day_isf"])
+            _active_target = float(_bcfg["morning_target"] if _is_morning else _bcfg["day_target"])
+            _pen_step = float(_bcfg["pen_step"])
+
+    # Lightweight cached read-only STGNN + instant MetabolicEventRecord IOB/COB snapshot (45s TTL, invalidated on Save)
+    _sb_ctx_cache = st.session_state.get("_sb_stgnn_bolus_ctx")
+    if not _sb_ctx_cache or (_sb_time.monotonic() - _sb_ctx_cache.get("ts", 0.0)) > 45.0:
+        _ctx_curr_g, _ctx_p30, _ctx_p60, _ctx_iob, _ctx_cob = None, None, None, 0.0, 0.0
+        try:
+            _sn = load_latest_nodes(active_tenant)
+            _n4 = (_sn or {}).get("NODE-04") or {}
+            _node_iob = float(
+                _n4.get("novorapid_iob_u")
+                or _n4.get("active_insulin_u")
+                or _n4.get("iob_units")
+                or 0.0
+            )
+            _n1 = (_sn or {}).get("NODE-01") or {}
+            if _n1.get("glucose_mmol") is not None:
+                _ctx_curr_g = float(_n1["glucose_mmol"])
+            with SessionLocal() as _sb_db:
+                # Reconstruct instant logged IOB & unabsorbed COB directly from recent metabolic events (last 6h)
+                _ev_iob, _ev_cob = 0.0, 0.0
+                try:
+                    import math as _sb_math
+                    from app.ml.physion_inference import (
+                        MetabolicEventRecord as _SbMER,
+                        _compute_logged_novorapid_and_carbs_at as _sb_comp_iob,
+                    )
+                    _now_u = datetime.now(timezone.utc)
+                    _evs = (
+                        _sb_db.query(_SbMER)
+                        .filter(_SbMER.timestamp >= (_now_u - timedelta(hours=6)))
+                        .all()
+                    )
+                    _ev_iob, _ = _sb_comp_iob(_now_u, _evs)
+                    for _ev in _evs:
+                        if _ev.carbs_g and float(_ev.carbs_g) > 0:
+                            _ets = _ev.timestamp
+                            _ets = _ets.replace(tzinfo=timezone.utc) if _ets.tzinfo is None else _ets.astimezone(timezone.utc)
+                            _dt_m = (_now_u - _ets).total_seconds() / 60.0
+                            if 0.0 <= _dt_m <= 240.0:
+                                _gi_c = (_ev.glycemic_index_class or "MEDIUM_GI").upper()
+                                _tau_c = 28.0 if _gi_c == "HIGH_GI" else (55.0 if _gi_c == "LOW_GI" else 40.0)
+                                if "[DUAL_WAVE]" in (_ev.notes or ""):
+                                    _rem = 0.6 * (1.0 + _dt_m / _tau_c) * _sb_math.exp(-_dt_m / _tau_c) + 0.4 * (1.0 + _dt_m / 95.0) * _sb_math.exp(-_dt_m / 95.0)
+                                else:
+                                    _rem = (1.0 + _dt_m / _tau_c) * _sb_math.exp(-_dt_m / _tau_c)
+                                _ev_cob += float(_ev.carbs_g) * max(0.0, min(1.0, _rem))
+                except Exception:
+                    pass
+                _ctx_iob = max(_node_iob, float(_ev_iob))
+                _ctx_cob = round(float(_ev_cob), 1)
+
+                _sb_pred = gnn_engine.predict(
+                    _sb_db, tenant_id=active_tenant, prefer_real_cgm=True, skip_audit_write=True
+                )
+            if isinstance(_sb_pred, dict):
+                if _sb_pred.get("current_glucose_mmol") is not None:
+                    _ctx_curr_g = float(_sb_pred["current_glucose_mmol"])
+                _hf = _sb_pred.get("horizon_forecasts_mmol") or {}
+                if isinstance(_hf.get("30m"), dict) and _hf["30m"].get("p50_mmol") is not None:
+                    _ctx_p30 = float(_hf["30m"]["p50_mmol"])
+                if isinstance(_hf.get("60m"), dict) and _hf["60m"].get("p50_mmol") is not None:
+                    _ctx_p60 = float(_hf["60m"]["p50_mmol"])
+        except Exception:
+            pass
+        _sb_ctx_cache = {
+            "ts": _sb_time.monotonic(),
+            "curr_g": _ctx_curr_g,
+            "p30": _ctx_p30,
+            "p60": _ctx_p60,
+            "iob": _ctx_iob,
+            "cob": _ctx_cob,
+        }
+        st.session_state["_sb_stgnn_bolus_ctx"] = _sb_ctx_cache
+
+    _cg = _sb_ctx_cache.get("curr_g")
+    _p30 = _sb_ctx_cache.get("p30")
+    _p60 = _sb_ctx_cache.get("p60")
+    _iob_u = float(_sb_ctx_cache.get("iob") or 0.0)
+    _cob_g = float(_sb_ctx_cache.get("cob") or 0.0)
+    # Net correction IOB = active IOB not already spoken for by unabsorbed recent meal carbs (COB)
+    _net_corr_iob = max(0.0, _iob_u - (_cob_g / max(1.0, _active_icr)))
+
+    _meal_u = (sb_carbs / max(1.0, _active_icr)) if sb_carbs > 0 else 0.0
+    _corr_u = 0.0
+    _eff_g = _cg
+    if bool(_bcfg.get("include_stgnn_corr", True)) and _cg is not None:
+        _pred_g = _p60 if _p60 is not None else (_p30 if _p30 is not None else _cg)
+        if _net_corr_iob >= 0.15 or _iob_u >= 0.15:
+            # Subtract net correction IOB from glucose (allowing excess IOB to trim new meal insulin if over-bolused)
+            _iob_proj_g = _cg - (_net_corr_iob * _active_isf)
+            _eff_g = min(0.5 * _cg + 0.5 * _pred_g, _pred_g, _iob_proj_g)
+        else:
+            # Blend current CGM with STGNN 60m p50 trajectory
+            _eff_g = 0.5 * _cg + 0.5 * _pred_g
+
+        if _cg < 4.3 or (_p30 is not None and _p30 < 4.2):
+            # Hypo / impending-hypo guard: trim meal insulin, avoid adding positive correction
+            _corr_u = min(0.0, (_eff_g - _active_target) / max(0.2, _active_isf))
+        else:
+            _corr_u = (_eff_g - _active_target) / max(0.2, _active_isf)
+
+    _raw_total_u = max(0.0, _meal_u + _corr_u)
+    _step = 0.5 if _pen_step <= 0.5 else 1.0
     _default_1to10_u = (
         0.0
-        if (not _auto_icr_on or _is_hypo_rescue or sb_carbs <= 0)
-        else float(round((sb_carbs / _ICR_GRAMS_PER_UNIT) * 2.0) / 2.0)
+        if (not _auto_icr_on or _is_hypo_rescue or (sb_carbs <= 0 and _corr_u <= 0))
+        else float(round(_raw_total_u / _step) * _step)
     )
 
-    # Persistent non-widget state survives Streamlit widget cleanups across reruns
+    # Stable signature updates when meal, carbs, glucose, IOB, or ratios change (preserving manual 0U overrides)
+    _sorted_mids = tuple(sorted(int(x) for x in (smart_sel.meal_ids or [])))
+    _cg_bucket = f"{round(_cg * 2) / 2:.1f}" if _cg is not None else "na"
+    _iob_bucket = f"{round(_iob_u * 2) / 2:.1f}"
+    _carb_sig = (
+        f"{st.session_state.get('sb_meal_entry_mode', '⚡ Quick')}|{_sorted_mids}|"
+        f"{smart_sel.canonical_summary}|{sb_carbs:.1f}|{_auto_icr_on}|"
+        f"{_active_icr:.1f}|{_active_isf:.2f}|{_active_target:.1f}|{_step:.1f}|"
+        f"{bool(_bcfg.get('include_stgnn_corr', True))}|{_cg_bucket}|{_iob_bucket}"
+    )
+
     if "_sb_persisted_novo_u" not in st.session_state:
         st.session_state["_sb_persisted_novo_u"] = _default_1to10_u
         st.session_state["_sb_last_carb_icr_sig"] = _carb_sig
@@ -768,12 +961,78 @@ with st.sidebar.expander("🍽️ Log Meal & Rapid Insulin", expanded=False):
     def _on_sb_novo_input_change() -> None:
         st.session_state["_sb_persisted_novo_u"] = float(st.session_state.get("sb_novo_meal_u_v2", 0.0))
 
+    if _auto_icr_on and not _is_hypo_rescue and _cg is not None:
+        _p60_txt = f"{_p60:.1f}" if _p60 is not None else "—"
+        _raw_bg_g = 0.5 * _cg + 0.5 * (_p60 if _p60 is not None else _cg)
+        _unadjusted_corr_u = (_raw_bg_g - _active_target) / max(0.2, _active_isf)
+        _iob_deduct_u = _corr_u - _unadjusted_corr_u  # negative when IOB trims the dose
+
+        if _cg < 4.3 or (_p30 is not None and _p30 < 4.2):
+            _accent, _bg_tint, _badge = "#ef4444", "rgba(239,68,68,0.14)", "⚠️ HYPO GUARD ACTIVE"
+        elif _is_morning:
+            _accent, _bg_tint, _badge = "#f59e0b", "rgba(245,158,11,0.13)", "🌅 MORNING / DAWN CALC"
+        else:
+            _accent, _bg_tint, _badge = "#38bdf8", "rgba(56,189,248,0.11)", "☀️ DAYTIME CALC"
+
+        _iob_banner = ""
+        if _iob_u >= 0.15:
+            _iob_banner = (
+                f'<div style="margin-top:7px;padding:5px 8px;border-radius:6px;'
+                f'background:rgba(249,115,22,0.16);border:1px solid rgba(249,115,22,0.45);'
+                f'font-size:0.77rem;color:#fed7aa;font-weight:600;">'
+                f'🛡️ IOB Anti-Stacking Guard: {_iob_u:.1f}U active'
+                + (f' ({_cob_g:.0f}g COB)' if _cob_g >= 1.0 else '')
+                + f' → net {_net_corr_iob:.1f}U trimming correction ({_iob_deduct_u:+.1f}U)'
+                f'</div>'
+            )
+
+        st.markdown(
+            f'''
+            <div style="margin:6px 0 10px 0;padding:10px 12px;border-radius:10px;
+                        background:{_bg_tint};border-left:4px solid {_accent};
+                        border-top:1px solid rgba(255,255,255,0.10);
+                        border-right:1px solid rgba(255,255,255,0.10);
+                        border-bottom:1px solid rgba(255,255,255,0.10);">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                <div>
+                  <div style="font-size:0.76rem;font-weight:800;letter-spacing:0.05em;color:{_accent};">
+                    {_badge}
+                  </div>
+                  <div style="font-size:0.72rem;color:#cbd5e1;">
+                    1U:{_active_icr:g}g · ISF {_active_isf:g} · Target {_active_target:g} mmol/L
+                  </div>
+                </div>
+                <div style="text-align:right;background:rgba(15,23,42,0.75);padding:4px 10px;
+                            border-radius:8px;border:1px solid {_accent};">
+                  <div style="font-size:0.63rem;color:#94a3b8;text-transform:uppercase;font-weight:700;">Suggested</div>
+                  <div style="font-size:1.30rem;font-weight:900;color:#ffffff;line-height:1.15;">
+                    {_default_1to10_u:g} U
+                  </div>
+                </div>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;
+                          background:rgba(15,23,42,0.55);padding:6px 8px;border-radius:7px;font-size:0.78rem;">
+                <div>
+                  <span style="color:#94a3b8;">🍽️ Carbs ({sb_carbs:.0f}g):</span><br/>
+                  <strong style="color:#f8fafc;font-size:0.92rem;">+{_meal_u:.1f} U</strong>
+                </div>
+                <div>
+                  <span style="color:#94a3b8;">📈 Net Corr ({_cg:.1f}→{_p60_txt}):</span><br/>
+                  <strong style="color:{'#fca5a5' if _corr_u < 0 else '#fde68a'};font-size:0.92rem;">{_corr_u:+.1f} U</strong>
+                </div>
+              </div>
+              {_iob_banner}
+            </div>
+            ''',
+            unsafe_allow_html=True,
+        )
+
     _prefill_note = (
         " *(Hypo Rescue → 0 U)*"
         if _is_hypo_rescue
         else (
-            f" *(1:10 default = {_default_1to10_u:g}U · tap **0U** if no insulin)*"
-            if _auto_icr_on and sb_carbs > 0
+            f" *(Suggested = {_default_1to10_u:g}U · tap **0U** if no insulin)*"
+            if _auto_icr_on and (sb_carbs > 0 or _corr_u > 0)
             else ""
         )
     )
