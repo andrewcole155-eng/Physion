@@ -1672,40 +1672,77 @@ def _render_active_workspace() -> None:
                         _iob_buf_g = min(15.0, _unbacked_iob_d * _icr_d * 0.5)
                         _rescue_g = int(max(10, min(30, round((_deficit_g + _iob_buf_g) / 5.0) * 5)))
                         _p30_txt = f" · 30m pred {float(_p30_d):.1f}" if _p30_d is not None else ""
-                        _c_hb, _c_hbtn = st.columns([4.8, 1.4])
-                        with _c_hb:
-                            st.markdown(
-                                f'<div style="padding:10px 14px;border-radius:10px;margin:4px 0 10px 0;'
-                                f'background:rgba(239,68,68,0.16);border:1px solid rgba(239,68,68,0.55);'
-                                f'border-left:4px solid #ef4444;color:#fee2e2;font-size:0.88rem;">'
-                                f'<strong>🚨 LOW / IMPENDING HYPO{" · 🏃 Active HR (" + str(int(round(_hr_bpm_d))) + " bpm)" if _is_active_hr else ""} — Est. Fast Carbs: {_rescue_g} g</strong><br/>'
-                                f'<span style="color:#fecaca;">Live {_cg_d:.1f} mmol/L ({_roc_d * 60.0:+.1f}/hr){_p30_txt} · '
-                                f'Unbacked IOB {_unbacked_iob_d:.1f} U · Target floor {_rec_floor:.1f} mmol/L</span>'
-                                f'</div>',
-                                unsafe_allow_html=True,
-                            )
-                        with _c_hbtn:
-                            if st.button(f"🍬 Log {_rescue_g}g Carbs", key="c1_log_hypo_rescue", type="primary", use_container_width=True):
-                                with SessionLocal() as _hdb:
-                                    _h_uid = "HYPO-" + hashlib.sha1(f"{_now_c1.isoformat()}|{_rescue_g}".encode()).hexdigest()[:10]
-                                    process_decoded_envelope(
-                                        _hdb,
-                                        None,
-                                        {
-                                            "envelope_type": "metabolic_event",
-                                            "payload": {
-                                                "event_uid": _h_uid,
-                                                "tenant_id": active_tenant,
-                                                "timestamp": _now_c1.isoformat(),
-                                                "event_type": "MEAL",
-                                                "carbs_g": float(_rescue_g),
-                                                "glycemic_index_class": "HIGH_GI",
-                                                "notes": f"Hypo Rescue Fast Carbs ({_rescue_g}g) — Console 1 Advisor",
-                                            },
-                                        },
+                        from datetime import datetime as _dt_h, timedelta as _td_h, timezone as _tz_h
+                        from app.models.orm import MetabolicEventRecord as _MER_h
+                        _now_utc_h = _now_c1.astimezone(_tz_h.utc) if getattr(_now_c1, "tzinfo", None) else _now_c1.replace(tzinfo=_tz_h.utc)
+                        _cutoff_20m_naive = (_now_utc_h - _td_h(minutes=20)).replace(tzinfo=None)
+                        _snooze_until_h = st.session_state.get("_c1_hypo_snooze_until_utc")
+                        _is_snoozed_h = bool(_snooze_until_h and _now_utc_h < _snooze_until_h)
+                        _recent_carb_logged = False
+                        try:
+                            with SessionLocal() as _hchk_db:
+                                _recent_carb_logged = (
+                                    _hchk_db.query(_MER_h.id)
+                                    .filter(
+                                        _MER_h.tenant_id == active_tenant,
+                                        _MER_h.timestamp >= _cutoff_20m_naive,
+                                        _MER_h.carbs_g >= 5.0,
                                     )
-                                st.session_state.pop("_sb_stgnn_bolus_ctx", None)
-                                st.rerun()
+                                    .first()
+                                    is not None
+                                )
+                        except Exception:
+                            _recent_carb_logged = False
+                        # Urgent-low safety override: never suppress if live glucose drops below 3.6 mmol/L
+                        _suppress_hypo_banner = (_is_snoozed_h or _recent_carb_logged) and not (_cg_d > 0 and _cg_d < 3.6)
+                        if not _suppress_hypo_banner:
+                            if _rescue_g <= 8:
+                                _carb_hint = "≈ 2 jellybeans or ⅓ juice popper"
+                            elif _rescue_g <= 13:
+                                _carb_hint = "≈ ½ juice popper (100 mL) or 3 jellybeans"
+                            elif _rescue_g <= 18:
+                                _carb_hint = "≈ ¾ juice popper or 4–5 jellybeans"
+                            else:
+                                _carb_hint = "≈ 1 full juice popper (200 mL)"
+                            _c_hb, _c_hbtn, _c_hdism = st.columns([2.85, 0.95, 0.60])
+                            with _c_hb:
+                                st.markdown(
+                                    f'<div style="padding:10px 14px;border-radius:10px;margin:4px 0 10px 0;'
+                                    f'background:rgba(239,68,68,0.16);border:1px solid rgba(239,68,68,0.55);'
+                                    f'border-left:4px solid #ef4444;color:#fee2e2;font-size:0.88rem;">'
+                                    f'<strong>🚨 LOW / IMPENDING HYPO{" · 🏃 Active HR (" + str(int(round(_hr_bpm_d))) + " bpm)" if _is_active_hr else ""} — Est. Fast Carbs: {_rescue_g} g <span style="font-weight:400;color:#fecaca;">({_carb_hint})</span></strong><br/>'
+                                    f'<span style="color:#fecaca;">Live {_cg_d:.1f} mmol/L ({_roc_d * 60.0:+.1f}/hr){_p30_txt} · '
+                                    f'Unbacked IOB {_unbacked_iob_d:.1f} U · Target floor {_rec_floor:.1f} mmol/L</span>'
+                                    f'</div>',
+                                    unsafe_allow_html=True,
+                                )
+                            with _c_hbtn:
+                                if st.button(f"🍬 Log {_rescue_g}g Carbs", key="c1_log_hypo_rescue", type="primary", use_container_width=True):
+                                    with SessionLocal() as _hdb:
+                                        _h_uid = "HYPO-" + hashlib.sha1(f"{_now_c1.isoformat()}|{_rescue_g}".encode()).hexdigest()[:10]
+                                        process_decoded_envelope(
+                                            _hdb,
+                                            None,
+                                            {
+                                                "envelope_type": "metabolic_event",
+                                                "payload": {
+                                                    "event_uid": _h_uid,
+                                                    "tenant_id": active_tenant,
+                                                    "timestamp": _now_c1.isoformat(),
+                                                    "event_type": "MEAL",
+                                                    "carbs_g": float(_rescue_g),
+                                                    "glycemic_index_class": "HIGH_GI",
+                                                    "notes": f"Hypo Rescue Fast Carbs ({_rescue_g}g) — Console 1 Advisor",
+                                                },
+                                            },
+                                        )
+                                    st.session_state["_c1_hypo_snooze_until_utc"] = _now_utc_h + _td_h(minutes=20)
+                                    st.session_state.pop("_sb_stgnn_bolus_ctx", None)
+                                    st.rerun()
+                            with _c_hdism:
+                                if st.button("✓ Dismiss", key="c1_dismiss_hypo_rescue", help="Snooze for 20 min (re-alerts if <3.6 mmol/L)", use_container_width=True):
+                                    st.session_state["_c1_hypo_snooze_until_utc"] = _now_utc_h + _td_h(minutes=20)
+                                    st.rerun()
 
                 # 2) STUBBORN HIGH INTER-MEAL CORRECTION (Gated: no pending split, 90m+ since last NovoRapid, not falling)
                 elif (

@@ -139,3 +139,123 @@ def render_sensitivity_details_expander(res: Optional[InsulinSensitivityResult])
 def render_insulin_sensitivity_overview_card(res: InsulinSensitivityResult) -> None:
     """Backwards-compatible no-op wrapper: state is rendered in Section 6 of Health Snapshot."""
     st.session_state["_c1_isee_result"] = res
+
+
+def build_unified_section5_guidance_html(
+    interp: object,
+    p_intel: object,
+    res: Optional[InsulinSensitivityResult],
+    target_low: float = 3.9,
+    target_high: float = 10.0,
+) -> str:
+    """
+    Synthesizes live CGM kinematics, STGNN 30m/60m forecasts, Polar activity/sleep context,
+    and ISEE sensitivity state into a single punchy co-pilot cue for Section 5.
+    """
+    g_now = getattr(interp, "glucose_mmol", None)
+    roc = getattr(interp, "roc_mmol_min", 0.0) or 0.0
+    f30 = getattr(interp, "forecast_30m_p50", None)
+    f60 = getattr(interp, "forecast_60m_p50", None)
+    is_unrel = bool(getattr(interp, "is_unreliable_sensor", False))
+    if is_unrel or g_now is None:
+        return ""
+
+    p_conn = bool(getattr(p_intel, "is_connected", False))
+    steps = getattr(p_intel, "steps_today", None) if p_conn else None
+    sleep_sc = getattr(p_intel, "sleep_score", None) if p_conn else None
+
+    has_isee = bool(res is not None and res.available and res.status_code != "INSUFFICIENT_DATA")
+    if not has_isee and (steps is None or steps < 12000):
+        return ""
+
+    blk = _BLOCK_WORD.get(getattr(res, "circadian_block", ""), "usual") if has_isee else "usual"
+    scode = getattr(res, "status_code", "WITHIN_BASELINE") if has_isee else "WITHIN_BASELINE"
+    dev = abs(float(getattr(res, "deviation_pct_vs_baseline", 0.0) or 0.0)) if has_isee else 0.0
+    m_isf = getattr(res, "model_estimated_isf_mmol_per_u", None) if has_isee else None
+
+    is_low_or_dropping_near_floor = (
+        g_now < 4.6
+        or (g_now < 5.8 and roc <= -0.04)
+        or (f30 is not None and f30 < 4.5)
+    )
+    is_above_target = g_now > target_high or (f60 is not None and f60 > target_high + 1.0 and g_now > 8.5)
+
+    cue_color = "#79c0ff"
+    cue_bg = "rgba(56,139,253,0.10)"
+    cue_border = "rgba(56,139,253,0.35)"
+
+    if is_low_or_dropping_near_floor:
+        cue_color = "#ffa657"
+        cue_bg = "rgba(240,136,62,0.12)"
+        cue_border = "rgba(240,136,62,0.40)"
+        if scode == "HIGHER_SENSITIVITY" and steps and steps >= 12000:
+            msg = (
+                f"Insulin is pulling ~{dev:.0f}% harder than usual after {int(steps):,} steps — "
+                f"keep ~10–15 g fast carbs (e.g. half a juice popper) ready if you dip toward 4.5 mmol/L."
+            )
+        elif scode == "HIGHER_SENSITIVITY":
+            msg = (
+                f"Insulin is acting ~{dev:.0f}% stronger than your {blk} baseline — "
+                f"keep ~10–15 g fast carbs handy while your trend is heading down."
+            )
+        elif steps and steps >= 12000:
+            msg = (
+                f"After {int(steps):,} steps today, muscle glucose uptake can accelerate a drop — "
+                f"keep ~10–15 g fast carbs handy and hold off on extra insulin."
+            )
+        else:
+            msg = (
+                "With glucose trending toward the lower boundary, hold off on any pending split dose "
+                "and keep ~10–15 g fast carbs nearby."
+            )
+    elif is_above_target:
+        if scode == "LOWER_SENSITIVITY":
+            cue_color = "#fde68a"
+            cue_bg = "rgba(245,158,11,0.11)"
+            cue_border = "rgba(245,158,11,0.38)"
+            slp_note = f" (with {int(round(sleep_sc))}/100 sleep recovery)" if (sleep_sc is not None and sleep_sc < 70) else ""
+            msg = (
+                f"Insulin is acting ~{dev:.0f}% slower than your {blk} baseline{slp_note} — "
+                f"give active insulin extra time to clear before considering a correction."
+            )
+        elif scode == "HIGHER_SENSITIVITY":
+            msg = (
+                f"Even though glucose is elevated, sensitivity is running ~{dev:.0f}% stronger than usual — "
+                f"avoid aggressive corrections while active insulin is still working."
+            )
+        else:
+            msg = (
+                f"Sensitivity matches your {blk} baseline"
+                + (f" (~{m_isf:.2f} mmol/L per U)" if m_isf else "")
+                + " — check active IOB and meal digestion tail before acting on this rise."
+            )
+    else:
+        if scode == "HIGHER_SENSITIVITY":
+            step_clause = f" alongside {int(steps):,} steps" if (steps and steps >= 10000) else ""
+            msg = (
+                f"Insulin is hitting ~{dev:.0f}% stronger than usual{step_clause} — "
+                f"watch for a softer landing later and keep fast carbs nearby if you drift below 5.0 mmol/L."
+            )
+        elif scode == "LOWER_SENSITIVITY":
+            msg = (
+                f"Glucose is in range, though insulin is acting ~{dev:.0f}% slower than your {blk} pattern — "
+                f"post-meal rises may take a little longer than usual to settle."
+            )
+        elif steps and steps >= 15000:
+            msg = (
+                f"Sensitivity is tracking near your {blk} baseline"
+                + (f" (~{m_isf:.2f} mmol/L per U)" if m_isf else "")
+                + f", though {int(steps):,} steps today can heighten late glucose uptake over the next few hours."
+            )
+        else:
+            msg = (
+                f"Sensitivity matches your {blk} baseline"
+                + (f" (~{m_isf:.2f} mmol/L per U)" if m_isf else "")
+                + " — steady conditions with no extra sensitivity headwinds."
+            )
+
+    return (
+        f'<div style="margin:8px 0 8px 0; padding:8px 11px; border-radius:8px; '
+        f'background:{cue_bg}; border:1px solid {cue_border}; font-size:0.92rem; line-height:1.42; color:#e6edf3;">'
+        f'<strong style="color:{cue_color};">🧭 Twin cue:</strong> {html.escape(msg)}</div>\n'
+    )

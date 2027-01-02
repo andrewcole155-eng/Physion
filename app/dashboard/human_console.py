@@ -2018,11 +2018,14 @@ def _render_health_snapshot_overview(
     try:
         from app.dashboard.human_sensitivity_panel import (
             build_snapshot_section6_html as _build_sec6,
+            build_unified_section5_guidance_html as _build_sec5_cue,
             render_sensitivity_details_expander as _render_isee_exp,
         )
         _sec6_html = _build_sec6(_isee_obj)
+        _sec5_isee_cue_html = _build_sec5_cue(interp, p_intel, _isee_obj, target_low, target_high)
     except Exception:
         _sec6_html = ""
+        _sec5_isee_cue_html = ""
         _render_isee_exp = None
 
     _snap_html = (
@@ -2101,7 +2104,7 @@ def _render_health_snapshot_overview(
 <span class="hc-snap-pill {act_pill_cls}">{act_pill_lbl}</span>
 </div>
 <div class="hc-snap-body" style="margin-bottom:6px;">{why_clean} {exp_clean}</div>
-<div class="hc-snap-body" style="font-weight:600; color:#f0f6fc;">Next check: {nxt_clean}</div>
+{_sec5_isee_cue_html}<div class="hc-snap-body" style="font-weight:600; color:#f0f6fc;">Next check: {nxt_clean}</div>
 <div class="hc-snap-footnote">Observational companion using live sensor &amp; wearable telemetry — never for insulin or carb dosing decisions.</div>
 </div>
 {_sec6_html}</div>"""
