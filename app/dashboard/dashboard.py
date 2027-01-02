@@ -5,6 +5,7 @@ STRICTLY FOR PERSONAL TELEMETRY & EXPLORATORY DATA ANALYSIS RESEARCH — NON-CLI
 """
 import hashlib
 import inspect
+from zoneinfo import ZoneInfo
 import os
 
 # Keep CPU burst footprint tiny on shared containers during online inference
@@ -1404,20 +1405,26 @@ def _render_active_workspace() -> None:
             latest = cgm_df.iloc[-1]
             try:
                 import re as _sb_re
-                from app.database.models import MetabolicEventRecord as _C1MER
                 _now_c1 = datetime.now(timezone.utc)
                 _dismissed = st.session_state.setdefault("_dismissed_split_uids", set())
                 with SessionLocal() as _c1_db:
                     _recent_evs = (
-                        _c1_db.query(_C1MER)
-                        .filter(_C1MER.tenant_id == active_tenant)
-                        .filter(_C1MER.timestamp >= (_now_c1 - timedelta(hours=5)))
-                        .order_by(_C1MER.timestamp.asc())
+                        _c1_db.query(MetabolicEventRecord)
+                        .filter(MetabolicEventRecord.tenant_id == active_tenant)
+                        .filter(MetabolicEventRecord.timestamp >= (_now_c1 - timedelta(hours=5)))
+                        .order_by(MetabolicEventRecord.timestamp.asc())
                         .all()
                     )
-                _pending_split = None
-                for _ev in reversed(_recent_evs):
-                    if (_ev.event_type or "").upper() != "MEAL":
+                # Collect meal timestamps so a NovoRapid dose taken WITH a new drink/snack doesn't falsely clear an older split-bolus
+                _meal_ts_list = [
+                    (_m_ev.timestamp.replace(tzinfo=timezone.utc) if _m_ev.timestamp.tzinfo is None else _m_ev.timestamp.astimezone(timezone.utc))
+                    for _m_ev in _recent_evs
+                    if (_m_ev.carbs_g and float(_m_ev.carbs_g) > 0)
+                ]
+
+                _pending_splits = []
+                for _ev in _recent_evs:
+                    if not (_ev.carbs_g and float(_ev.carbs_g) > 0) and "[SPLIT_DUE:" not in (_ev.notes or ""):
                         continue
                     _m = _sb_re.search(r"\[SPLIT_DUE:(\d+(?:\.\d+)?)U@(\d+)m\]", _ev.notes or "")
                     if not _m:
@@ -1426,120 +1433,154 @@ def _render_active_workspace() -> None:
                     if _uid in _dismissed:
                         continue
                     _ets = _ev.timestamp.replace(tzinfo=timezone.utc) if _ev.timestamp.tzinfo is None else _ev.timestamp.astimezone(timezone.utc)
-                    _has_followup = any(
-                        (_b.event_type or "").upper() == "INSULIN_LOG"
-                        and (_b.insulin_brand or "").upper() == "NOVORAPID"
-                        and float(_b.insulin_units or 0) > 0
-                        and ((_b.timestamp.replace(tzinfo=timezone.utc) if _b.timestamp.tzinfo is None else _b.timestamp.astimezone(timezone.utc)) - _ets).total_seconds() >= 1500.0
-                        for _b in _recent_evs
-                    )
-                    if not _has_followup:
-                        _meal_name = (_ev.notes or "Split-Bolus Meal").split("—")[0].strip()
-                        _pending_split = (_uid, _meal_name, _ets, float(_m.group(1)), int(_m.group(2)))
-                        break
 
-                if _pending_split is not None:
-                    _uid, _mname, _ets, _orig_u, _delay_m = _pending_split
-                    _elapsed_m = (_now_c1 - _ets).total_seconds() / 60.0
-                    _rem_m = _delay_m - _elapsed_m
-                    _due_aest = (_ets + timedelta(minutes=_delay_m)).astimezone(ZoneInfo("Australia/Brisbane")).strftime("%I:%M %p")
+                    def _clears_this_split(_b, _target_uid=_uid, _meal_ts=_ets, _meal_notes=_ev.notes or ""):
+                        if (_b.event_type or "").upper() != "INSULIN_LOG":
+                            return False
+                        if (_b.insulin_brand or "").upper() != "NOVORAPID" or float(_b.insulin_units or 0) <= 0:
+                            return False
+                        _b_notes = _b.notes or ""
+                        if f"[SPLIT_CLEARS:{_target_uid}]" in _b_notes or f"for {_meal_notes.split('—')[0].strip()}" in _b_notes:
+                            return True
+                        _bts = _b.timestamp.replace(tzinfo=timezone.utc) if _b.timestamp.tzinfo is None else _b.timestamp.astimezone(timezone.utc)
+                        if (_bts - _meal_ts).total_seconds() < 1500.0:
+                            return False
+                        _paired_with_other_meal = any(
+                            abs((_bts - _mts).total_seconds()) <= 120.0 and abs((_mts - _meal_ts).total_seconds()) > 120.0
+                            for _mts in _meal_ts_list
+                        )
+                        return not _paired_with_other_meal
+
+                    if not any(_clears_this_split(_b) for _b in _recent_evs):
+                        _meal_name = (_ev.notes or "Split-Bolus Meal").split("—")[0].strip()
+                        _pending_splits.append((_uid, _meal_name, _ets, float(_m.group(1)), int(_m.group(2))))
+
+                if _pending_splits:
+                    import math as _c1_math
                     _cg_live = float(latest.get("glucose_mmol") or 0.0)
                     _roc_live = float(latest.get("rate_of_change_mmol_min") or 0.0)
                     _iob_live, _ = _compute_logged_novorapid_and_carbs_at(_now_c1, _recent_evs)
 
-                    if _rem_m > 0:
-                        _c_ban, _c_btn = st.columns([5.2, 1.0])
-                        with _c_ban:
-                            st.markdown(
-                                f'<div style="padding:10px 14px;border-radius:10px;margin:4px 0 10px 0;'
-                                f'background:rgba(139,92,246,0.14);border:1px solid rgba(139,92,246,0.45);'
-                                f'border-left:4px solid #a78bfa;color:#e2e8f0;font-size:0.88rem;">'
-                                f'<strong>⏱️ Split-Bolus Pending ({_mname})</strong> — '
-                                f'2nd dose (est. <strong>{_orig_u:g} U</strong>) due in '
-                                f'<strong>{int(round(_rem_m))} min</strong> ({_due_aest} AEST). '
-                                f'Will auto-recalculate against live BGL &amp; IOB when due.'
-                                f'</div>',
-                                unsafe_allow_html=True,
-                            )
-                        with _c_btn:
-                            if st.button("✕ Dismiss", key=f"dismiss_split_{_uid}", width="stretch"):
-                                _dismissed.add(_uid)
-                                st.rerun()
-                    else:
-                        _over_m = int(round(abs(_rem_m)))
-                        _bcfg_c1 = st.session_state.get("physion_bolus_cfg") or {}
-                        _hr_c1 = datetime.now(ZoneInfo("Australia/Brisbane")).hour
-                        _isf_c1 = float(_bcfg_c1.get("morning_isf" if 5 <= _hr_c1 < 11 else "day_isf", 2.0))
-                        _tgt_c1 = float(_bcfg_c1.get("morning_target" if 5 <= _hr_c1 < 11 else "day_target", 6.0))
-                        _step_c1 = 0.5 if float(_bcfg_c1.get("pen_step", 1.0)) <= 0.5 else 1.0
+                    _cob_live = 0.0
+                    for _cev in _recent_evs:
+                        if _cev.carbs_g and float(_cev.carbs_g) > 0:
+                            _cts = _cev.timestamp.replace(tzinfo=timezone.utc) if _cev.timestamp.tzinfo is None else _cev.timestamp.astimezone(timezone.utc)
+                            _dtm = (_now_c1 - _cts).total_seconds() / 60.0
+                            if 0.0 <= _dtm <= 240.0:
+                                _gic = (_cev.glycemic_index_class or "MEDIUM_GI").upper()
+                                _tau = 28.0 if _gic == "HIGH_GI" else (55.0 if _gic == "LOW_GI" else 40.0)
+                                if "[DUAL_WAVE]" in (_cev.notes or ""):
+                                    _rem_c = 0.6 * (1.0 + _dtm / _tau) * _c1_math.exp(-_dtm / _tau) + 0.4 * (1.0 + _dtm / 95.0) * _c1_math.exp(-_dtm / 95.0)
+                                else:
+                                    _rem_c = (1.0 + _dtm / _tau) * _c1_math.exp(-_dtm / _tau)
+                                _cob_live += float(_cev.carbs_g) * max(0.0, min(1.0, _rem_c))
 
-                        _hold_low = (_cg_live > 0 and _cg_live < 5.0) or (_roc_live <= -0.05)
-                        if _hold_low:
-                            _adj_u = 0.0
-                            _reason = f"Live BGL {_cg_live:.1f} mmol/L ({_roc_live * 60.0:+.1f}/hr) — too low or falling too fast."
-                        else:
-                            _corr_adj = (_cg_live - _tgt_c1) / max(0.2, _isf_c1) - float(_iob_live)
-                            _raw_adj = max(0.0, min(_orig_u + max(0.0, _corr_adj), _orig_u + _corr_adj))
-                            _adj_u = float(round(_raw_adj / _step_c1) * _step_c1)
-                            _reason = f"Live BGL {_cg_live:.1f} mmol/L · Active IOB {float(_iob_live):.1f} U · Target {_tgt_c1:g} mmol/L"
+                    _bcfg_c1 = st.session_state.get("physion_bolus_cfg") or {}
+                    _hr_c1 = datetime.now(ZoneInfo("Australia/Brisbane")).hour
+                    _icr_c1 = float(_bcfg_c1.get("morning_icr" if 5 <= _hr_c1 < 11 else "day_icr", 10.0))
+                    _isf_c1 = float(_bcfg_c1.get("morning_isf" if 5 <= _hr_c1 < 11 else "day_isf", 2.0))
+                    _tgt_c1 = float(_bcfg_c1.get("morning_target" if 5 <= _hr_c1 < 11 else "day_target", 6.0))
+                    _step_c1 = 0.5 if float(_bcfg_c1.get("pen_step", 1.0)) <= 0.5 else 1.0
 
-                        if _adj_u <= 0.0:
-                            _c_ban, _c_btn = st.columns([5.0, 1.2])
+                    _cob_equiv_u = _cob_live / max(1.0, _icr_c1)
+                    _unbacked_iob = max(0.0, float(_iob_live) - _cob_equiv_u)
+
+                    for _uid, _mname, _ets, _orig_u, _delay_m in _pending_splits:
+                        _elapsed_m = (_now_c1 - _ets).total_seconds() / 60.0
+                        _rem_m = _delay_m - _elapsed_m
+                        _due_aest = (_ets + timedelta(minutes=_delay_m)).astimezone(ZoneInfo("Australia/Brisbane")).strftime("%I:%M %p")
+
+                        if _rem_m > 0:
+                            _c_ban, _c_btn = st.columns([5.2, 1.0])
                             with _c_ban:
                                 st.markdown(
                                     f'<div style="padding:10px 14px;border-radius:10px;margin:4px 0 10px 0;'
-                                    f'background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.45);'
-                                    f'border-left:4px solid #34d399;color:#e2e8f0;font-size:0.88rem;">'
-                                    f'<strong>🛡️ Split-Bolus Due (+{_over_m} min · {_mname}) — HOLD / 0 U RECOMMENDED</strong><br/>'
-                                    f'<span style="color:#a7f3d0;">{_reason} (Original est. {_orig_u:g} U not required right now.)</span>'
+                                    f'background:rgba(139,92,246,0.14);border:1px solid rgba(139,92,246,0.45);'
+                                    f'border-left:4px solid #a78bfa;color:#e2e8f0;font-size:0.88rem;">'
+                                    f'<strong>⏱️ Split-Bolus Pending ({_mname})</strong> — '
+                                    f'2nd dose (est. <strong>{_orig_u:g} U</strong>) due in '
+                                    f'<strong>{int(round(_rem_m))} min</strong> ({_due_aest} AEST). '
+                                    f'Live IOB: {float(_iob_live):.1f} U · Active COB: {_cob_live:.0f} g · Auto-recalculates when due.'
                                     f'</div>',
                                     unsafe_allow_html=True,
                                 )
                             with _c_btn:
-                                if st.button("✅ Clear", key=f"clear_split_{_uid}", width="stretch"):
+                                if st.button("✕ Dismiss", key=f"dismiss_split_{_uid}", use_container_width=True):
                                     _dismissed.add(_uid)
                                     st.rerun()
                         else:
-                            _c_ban, _c_log, _c_skp = st.columns([4.4, 1.3, 0.9])
-                            with _c_ban:
-                                st.markdown(
-                                    f'<div style="padding:10px 14px;border-radius:10px;margin:4px 0 10px 0;'
-                                    f'background:rgba(245,158,11,0.16);border:1px solid rgba(245,158,11,0.55);'
-                                    f'border-left:4px solid #f59e0b;color:#fef3c7;font-size:0.88rem;">'
-                                    f'<strong>🔔 SPLIT-BOLUS OVERDUE (+{_over_m} min · {_mname}) — Recalculated: {_adj_u:g} U</strong><br/>'
-                                    f'<span style="color:#fde68a;">Original est. {_orig_u:g} U → Adjusted {_adj_u:g} U ({_reason})</span>'
-                                    f'</div>',
-                                    unsafe_allow_html=True,
+                            _over_m = int(round(abs(_rem_m)))
+                            _hold_low = (_cg_live > 0 and _cg_live < 5.0) or (_roc_live <= -0.05)
+                            if _hold_low:
+                                _adj_u = 0.0
+                                _reason = f"Live BGL {_cg_live:.1f} mmol/L ({_roc_live * 60.0:+.1f}/hr) — too low or falling too fast."
+                            else:
+                                _bgl_corr = (_cg_live - _tgt_c1) / max(0.2, _isf_c1)
+                                _net_delta = _bgl_corr - _unbacked_iob
+                                _raw_adj = max(0.0, _orig_u + min(1.5, _net_delta))
+                                _adj_u = float(round(_raw_adj / _step_c1) * _step_c1)
+                                _reason = (
+                                    f"Live BGL {_cg_live:.1f} mmol/L · IOB {float(_iob_live):.1f} U "
+                                    f"(COB {_cob_live:.0f}g covers ~{_cob_equiv_u:.1f} U → {_unbacked_iob:.1f} U unbacked) · Target {_tgt_c1:g}"
                                 )
-                            with _c_log:
-                                if st.button(f"💉 Log {_adj_u:g} U", key=f"log_split_{_uid}", type="primary", width="stretch"):
-                                    with SessionLocal() as _ldb:
-                                        _b_uid = "SPLIT-" + hashlib.sha1(f"{_now_c1.isoformat()}|{_adj_u}|{_uid}".encode()).hexdigest()[:10]
-                                        process_decoded_envelope(
-                                            _ldb,
-                                            None,
-                                            {
-                                                "envelope_type": "metabolic_event",
-                                                "payload": {
-                                                    "event_uid": _b_uid,
-                                                    "tenant_id": active_tenant,
-                                                    "timestamp": _now_c1.isoformat(),
-                                                    "event_type": "INSULIN_LOG",
-                                                    "insulin_brand": "NOVORAPID",
-                                                    "insulin_kind": "RAPID",
-                                                    "insulin_units": float(_adj_u),
-                                                    "notes": f"Split-Bolus 2nd dose for {_mname} (orig {_orig_u:g}U → {_adj_u:g}U)",
+
+                            if _adj_u <= 0.0:
+                                _c_ban, _c_btn = st.columns([5.0, 1.2])
+                                with _c_ban:
+                                    st.markdown(
+                                        f'<div style="padding:10px 14px;border-radius:10px;margin:4px 0 10px 0;'
+                                        f'background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.45);'
+                                        f'border-left:4px solid #34d399;color:#e2e8f0;font-size:0.88rem;">'
+                                        f'<strong>🛡️ Split-Bolus Due (+{_over_m} min · {_mname}) — HOLD / 0 U RECOMMENDED</strong><br/>'
+                                        f'<span style="color:#a7f3d0;">{_reason} (Original est. {_orig_u:g} U not required right now.)</span>'
+                                        f'</div>',
+                                        unsafe_allow_html=True,
+                                    )
+                                with _c_btn:
+                                    if st.button("✅ Clear", key=f"clear_split_{_uid}", use_container_width=True):
+                                        _dismissed.add(_uid)
+                                        st.rerun()
+                            else:
+                                _c_ban, _c_log, _c_skp = st.columns([4.4, 1.3, 0.9])
+                                with _c_ban:
+                                    st.markdown(
+                                        f'<div style="padding:10px 14px;border-radius:10px;margin:4px 0 10px 0;'
+                                        f'background:rgba(245,158,11,0.16);border:1px solid rgba(245,158,11,0.55);'
+                                        f'border-left:4px solid #f59e0b;color:#fef3c7;font-size:0.88rem;">'
+                                        f'<strong>🔔 SPLIT-BOLUS OVERDUE (+{_over_m} min · {_mname}) — Recalculated: {_adj_u:g} U</strong><br/>'
+                                        f'<span style="color:#fde68a;">Original est. {_orig_u:g} U → Adjusted {_adj_u:g} U ({_reason})</span>'
+                                        f'</div>',
+                                        unsafe_allow_html=True,
+                                    )
+                                with _c_log:
+                                    if st.button(f"💉 Log {_adj_u:g} U", key=f"log_split_{_uid}", type="primary", use_container_width=True):
+                                        with SessionLocal() as _ldb:
+                                            _b_uid = "SPLIT-" + hashlib.sha1(f"{_now_c1.isoformat()}|{_adj_u}|{_uid}".encode()).hexdigest()[:10]
+                                            process_decoded_envelope(
+                                                _ldb,
+                                                None,
+                                                {
+                                                    "envelope_type": "metabolic_event",
+                                                    "payload": {
+                                                        "event_uid": _b_uid,
+                                                        "tenant_id": active_tenant,
+                                                        "timestamp": _now_c1.isoformat(),
+                                                        "event_type": "INSULIN_LOG",
+                                                        "insulin_brand": "NOVORAPID",
+                                                        "insulin_kind": "RAPID",
+                                                        "insulin_units": float(_adj_u),
+                                                        "notes": f"Split-Bolus 2nd dose for {_mname} (orig {_orig_u:g}U → {_adj_u:g}U) [SPLIT_CLEARS:{_uid}]",
+                                                    },
                                                 },
-                                            },
-                                        )
-                                    st.session_state.pop("_sb_stgnn_bolus_ctx", None)
-                                    st.rerun()
-                            with _c_skp:
-                                if st.button("✕ Skip", key=f"skip_split_{_uid}", width="stretch"):
-                                    _dismissed.add(_uid)
-                                    st.rerun()
-            except Exception:
-                pass
+                                            )
+                                        st.session_state.pop("_sb_stgnn_bolus_ctx", None)
+                                        st.rerun()
+                                with _c_skp:
+                                    if st.button("✕ Skip", key=f"skip_split_{_uid}", use_container_width=True):
+                                        _dismissed.add(_uid)
+                                        st.rerun()
+            except Exception as _split_err:
+                st.caption(f"⚠️ Split-bolus tracker notice: `{_split_err}`")
             metrics = compute_glycemic_summary_metrics(cgm_df["glucose_mmol"])
             snap8 = load_latest_nodes(active_tenant)
             with SessionLocal() as db:
