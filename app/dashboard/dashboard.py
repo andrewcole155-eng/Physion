@@ -1424,7 +1424,7 @@ def _render_active_workspace() -> None:
 
                 _pending_splits = []
                 for _ev in _recent_evs:
-                    if not (_ev.carbs_g and float(_ev.carbs_g) > 0) and "[SPLIT_DUE:" not in (_ev.notes or ""):
+                    if not (_ev.carbs_g and float(_ev.carbs_g) > 0):
                         continue
                     _m = _sb_re.search(r"\[SPLIT_DUE:(\d+(?:\.\d+)?)U@(\d+)m\]", _ev.notes or "")
                     if not _m:
