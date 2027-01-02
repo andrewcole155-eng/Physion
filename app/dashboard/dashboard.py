@@ -1595,6 +1595,20 @@ def _render_active_workspace() -> None:
                 _dyn_c1_guard = True
                 _cg_d = float(latest.get("glucose_mmol") or 0.0)
                 _roc_d = float(latest.get("rate_of_change_mmol_min") or 0.0)
+                _hr_bpm_d = float(latest.get("heart_rate_bpm") or 64.0)
+                _mets_d = float(latest.get("activity_mets") or 1.0)
+                _is_active_hr = (_hr_bpm_d >= 105.0) or (_mets_d >= 3.0)
+                _polar_isf_mod = 1.0
+                try:
+                    _pn_d = load_polar_nodes_snapshot() or []
+                    _mods = [float(x.get("insulin_sensitivity_mod") or 1.0) for x in _pn_d if x.get("insulin_sensitivity_mod")]
+                    if _mods:
+                        _prod = 1.0
+                        for _m_v in _mods:
+                            _prod *= _m_v
+                        _polar_isf_mod = max(0.85, min(1.25, _prod))
+                except Exception:
+                    _polar_isf_mod = 1.0
                 _ctx_d = st.session_state.get("_sb_stgnn_bolus_ctx") or {}
                 _p30_d = latest.get("pred_30m_mmol") or latest.get("stgnn_p30") or _ctx_d.get("p30")
                 _p60_d = latest.get("pred_60m_mmol") or latest.get("stgnn_p60") or _ctx_d.get("p60")
@@ -1625,7 +1639,7 @@ def _render_active_workspace() -> None:
                 _bcfg_d = st.session_state.get("physion_bolus_cfg") or {}
                 _hr_d = datetime.now(ZoneInfo("Australia/Brisbane")).hour
                 _icr_d = float(_bcfg_d.get("morning_icr" if 5 <= _hr_d < 11 else "day_icr", 10.0))
-                _isf_d = float(_bcfg_d.get("morning_isf" if 5 <= _hr_d < 11 else "day_isf", 2.0))
+                _isf_d = float(_bcfg_d.get("morning_isf" if 5 <= _hr_d < 11 else "day_isf", 2.0)) * _polar_isf_mod
                 _tgt_d = float(_bcfg_d.get("morning_target" if 5 <= _hr_d < 11 else "day_target", 6.0))
                 _step_d = 0.5 if float(_bcfg_d.get("pen_step", 1.0)) <= 0.5 else 1.0
                 _unbacked_iob_d = max(0.0, float(_iob_d) - (_cob_d / max(1.0, _icr_d)))
@@ -1635,6 +1649,7 @@ def _render_active_workspace() -> None:
                     (_cg_d > 0 and _cg_d < 4.4)
                     or (_p30_d is not None and float(_p30_d) < 4.2)
                     or (_cg_d > 0 and _cg_d < 5.5 and _roc_d <= -0.06)
+                    or (_is_active_hr and _unbacked_iob_d >= 1.0 and ((_cg_d > 0 and _cg_d < 5.5) or (_p30_d is not None and float(_p30_d) < 5.0)))
                 )
                 if _is_hypo_risk:
                     if _mins_since_fast_carb < 15.0:
@@ -1652,7 +1667,8 @@ def _render_active_workspace() -> None:
                     else:
                         _anchor_low = min(_cg_d, float(_p30_d)) if (_p30_d is not None and _cg_d > 0) else _cg_d
                         _csf_d = max(0.05, _isf_d / max(1.0, _icr_d))
-                        _deficit_g = max(0.0, 5.5 - _anchor_low) / _csf_d
+                        _rec_floor = 6.0 if _is_active_hr else 5.5
+                        _deficit_g = max(0.0, _rec_floor - _anchor_low) / _csf_d
                         _iob_buf_g = min(15.0, _unbacked_iob_d * _icr_d * 0.5)
                         _rescue_g = int(max(10, min(30, round((_deficit_g + _iob_buf_g) / 5.0) * 5)))
                         _p30_txt = f" · 30m pred {float(_p30_d):.1f}" if _p30_d is not None else ""
@@ -1662,9 +1678,9 @@ def _render_active_workspace() -> None:
                                 f'<div style="padding:10px 14px;border-radius:10px;margin:4px 0 10px 0;'
                                 f'background:rgba(239,68,68,0.16);border:1px solid rgba(239,68,68,0.55);'
                                 f'border-left:4px solid #ef4444;color:#fee2e2;font-size:0.88rem;">'
-                                f'<strong>🚨 LOW / IMPENDING HYPO — Est. Fast Carbs: {_rescue_g} g</strong><br/>'
+                                f'<strong>🚨 LOW / IMPENDING HYPO{" · 🏃 Active HR (" + str(int(round(_hr_bpm_d))) + " bpm)" if _is_active_hr else ""} — Est. Fast Carbs: {_rescue_g} g</strong><br/>'
                                 f'<span style="color:#fecaca;">Live {_cg_d:.1f} mmol/L ({_roc_d * 60.0:+.1f}/hr){_p30_txt} · '
-                                f'Unbacked IOB {_unbacked_iob_d:.1f} U · Target floor 5.5 mmol/L</span>'
+                                f'Unbacked IOB {_unbacked_iob_d:.1f} U · Target floor {_rec_floor:.1f} mmol/L</span>'
                                 f'</div>',
                                 unsafe_allow_html=True,
                             )
@@ -1694,6 +1710,7 @@ def _render_active_workspace() -> None:
                 # 2) STUBBORN HIGH INTER-MEAL CORRECTION (Gated: no pending split, 90m+ since last NovoRapid, not falling)
                 elif (
                     not _pending_splits
+                    and not _is_active_hr
                     and _cg_d >= 10.5
                     and (_p60_d is None or float(_p60_d) >= 9.5)
                     and _roc_d > -0.05
