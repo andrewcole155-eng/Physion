@@ -1515,12 +1515,19 @@ def _render_active_workspace() -> None:
                                 _adj_u = 0.0
                                 _reason = f"Live BGL {_cg_live:.1f} mmol/L ({_roc_live * 60.0:+.1f}/hr) — too low or falling too fast."
                             else:
-                                _bgl_corr = (_cg_live - _tgt_c1) / max(0.2, _isf_c1)
+                                _p60_c1 = (
+                                    latest.get("pred_60m_mmol")
+                                    or latest.get("stgnn_p60")
+                                    or (st.session_state.get("_sb_stgnn_bolus_ctx") or {}).get("p60")
+                                )
+                                _anchor_g = float(_p60_c1) if _p60_c1 is not None else _cg_live
+                                _anchor_lbl = f"STGNN 60m {_anchor_g:.1f}" if _p60_c1 is not None else f"Live BGL {_cg_live:.1f}"
+                                _bgl_corr = (_anchor_g - _tgt_c1) / max(0.2, _isf_c1)
                                 _net_delta = _bgl_corr - _unbacked_iob
-                                _raw_adj = max(0.0, _orig_u + min(1.5, _net_delta))
+                                _raw_adj = max(0.0, _orig_u + min(3.0, _net_delta))
                                 _adj_u = float(round(_raw_adj / _step_c1) * _step_c1)
                                 _reason = (
-                                    f"Live BGL {_cg_live:.1f} mmol/L · IOB {float(_iob_live):.1f} U "
+                                    f"{_anchor_lbl} mmol/L (now {_cg_live:.1f}) · IOB {float(_iob_live):.1f} U "
                                     f"(COB {_cob_live:.0f}g covers ~{_cob_equiv_u:.1f} U → {_unbacked_iob:.1f} U unbacked) · Target {_tgt_c1:g}"
                                 )
 
@@ -1581,6 +1588,159 @@ def _render_active_workspace() -> None:
                                         st.rerun()
             except Exception as _split_err:
                 st.caption(f"⚠️ Split-bolus tracker notice: `{_split_err}`")
+
+            # --- Dynamic Console 1 Advisor: Hypo Carb Rescue + Stubborn High Correction ---
+            try:
+                import math as _dyn_math
+                _dyn_c1_guard = True
+                _cg_d = float(latest.get("glucose_mmol") or 0.0)
+                _roc_d = float(latest.get("rate_of_change_mmol_min") or 0.0)
+                _ctx_d = st.session_state.get("_sb_stgnn_bolus_ctx") or {}
+                _p30_d = latest.get("pred_30m_mmol") or latest.get("stgnn_p30") or _ctx_d.get("p30")
+                _p60_d = latest.get("pred_60m_mmol") or latest.get("stgnn_p60") or _ctx_d.get("p60")
+
+                _iob_d, _ = _compute_logged_novorapid_and_carbs_at(_now_c1, _recent_evs)
+                _cob_d = 0.0
+                _mins_since_novo = 999.0
+                _mins_since_fast_carb = 999.0
+                for _ev_d in _recent_evs:
+                    _ets_d = _ev_d.timestamp.replace(tzinfo=timezone.utc) if _ev_d.timestamp.tzinfo is None else _ev_d.timestamp.astimezone(timezone.utc)
+                    _dtm_d = (_now_c1 - _ets_d).total_seconds() / 60.0
+                    if _dtm_d < 0:
+                        continue
+                    if (_ev_d.event_type or "").upper() == "INSULIN_LOG" and (_ev_d.insulin_brand or "").upper() == "NOVORAPID" and float(_ev_d.insulin_units or 0) > 0:
+                        _mins_since_novo = min(_mins_since_novo, _dtm_d)
+                    if _ev_d.carbs_g and float(_ev_d.carbs_g) > 0:
+                        _gic_d = (_ev_d.glycemic_index_class or "MEDIUM_GI").upper()
+                        if _gic_d == "HIGH_GI" or "Hypo Rescue" in (_ev_d.notes or ""):
+                            _mins_since_fast_carb = min(_mins_since_fast_carb, _dtm_d)
+                        if _dtm_d <= 240.0:
+                            _tau_d = 28.0 if _gic_d == "HIGH_GI" else (55.0 if _gic_d == "LOW_GI" else 40.0)
+                            if "[DUAL_WAVE]" in (_ev_d.notes or ""):
+                                _rc_d = 0.6 * (1.0 + _dtm_d / _tau_d) * _dyn_math.exp(-_dtm_d / _tau_d) + 0.4 * (1.0 + _dtm_d / 95.0) * _dyn_math.exp(-_dtm_d / 95.0)
+                            else:
+                                _rc_d = (1.0 + _dtm_d / _tau_d) * _dyn_math.exp(-_dtm_d / _tau_d)
+                            _cob_d += float(_ev_d.carbs_g) * max(0.0, min(1.0, _rc_d))
+
+                _bcfg_d = st.session_state.get("physion_bolus_cfg") or {}
+                _hr_d = datetime.now(ZoneInfo("Australia/Brisbane")).hour
+                _icr_d = float(_bcfg_d.get("morning_icr" if 5 <= _hr_d < 11 else "day_icr", 10.0))
+                _isf_d = float(_bcfg_d.get("morning_isf" if 5 <= _hr_d < 11 else "day_isf", 2.0))
+                _tgt_d = float(_bcfg_d.get("morning_target" if 5 <= _hr_d < 11 else "day_target", 6.0))
+                _step_d = 0.5 if float(_bcfg_d.get("pen_step", 1.0)) <= 0.5 else 1.0
+                _unbacked_iob_d = max(0.0, float(_iob_d) - (_cob_d / max(1.0, _icr_d)))
+
+                # 1) HYPO / IMPENDING LOW CARB RESCUE (Overrides all other banners)
+                _is_hypo_risk = (
+                    (_cg_d > 0 and _cg_d < 4.4)
+                    or (_p30_d is not None and float(_p30_d) < 4.2)
+                    or (_cg_d > 0 and _cg_d < 5.5 and _roc_d <= -0.06)
+                )
+                if _is_hypo_risk:
+                    if _mins_since_fast_carb < 15.0:
+                        _wait_m = max(1, int(round(15.0 - _mins_since_fast_carb)))
+                        st.markdown(
+                            f'<div style="padding:10px 14px;border-radius:10px;margin:4px 0 10px 0;'
+                            f'background:rgba(59,130,246,0.14);border:1px solid rgba(59,130,246,0.45);'
+                            f'border-left:4px solid #60a5fa;color:#dbeafe;font-size:0.88rem;">'
+                            f'<strong>🍬 Hypo Rescue Logged ({int(round(_mins_since_fast_carb))}m ago)</strong> — '
+                            f'Give fast carbs time to absorb; recheck BGL in <strong>~{_wait_m} min</strong> '
+                            f'(Live {_cg_d:.1f} mmol/L · Active COB {_cob_d:.0f}g).'
+                            f'</div>',
+                            unsafe_allow_html=True,
+                        )
+                    else:
+                        _anchor_low = min(_cg_d, float(_p30_d)) if (_p30_d is not None and _cg_d > 0) else _cg_d
+                        _csf_d = max(0.05, _isf_d / max(1.0, _icr_d))
+                        _deficit_g = max(0.0, 5.5 - _anchor_low) / _csf_d
+                        _iob_buf_g = min(15.0, _unbacked_iob_d * _icr_d * 0.5)
+                        _rescue_g = int(max(10, min(30, round((_deficit_g + _iob_buf_g) / 5.0) * 5)))
+                        _p30_txt = f" · 30m pred {float(_p30_d):.1f}" if _p30_d is not None else ""
+                        _c_hb, _c_hbtn = st.columns([4.8, 1.4])
+                        with _c_hb:
+                            st.markdown(
+                                f'<div style="padding:10px 14px;border-radius:10px;margin:4px 0 10px 0;'
+                                f'background:rgba(239,68,68,0.16);border:1px solid rgba(239,68,68,0.55);'
+                                f'border-left:4px solid #ef4444;color:#fee2e2;font-size:0.88rem;">'
+                                f'<strong>🚨 LOW / IMPENDING HYPO — Est. Fast Carbs: {_rescue_g} g</strong><br/>'
+                                f'<span style="color:#fecaca;">Live {_cg_d:.1f} mmol/L ({_roc_d * 60.0:+.1f}/hr){_p30_txt} · '
+                                f'Unbacked IOB {_unbacked_iob_d:.1f} U · Target floor 5.5 mmol/L</span>'
+                                f'</div>',
+                                unsafe_allow_html=True,
+                            )
+                        with _c_hbtn:
+                            if st.button(f"🍬 Log {_rescue_g}g Carbs", key="c1_log_hypo_rescue", type="primary", use_container_width=True):
+                                with SessionLocal() as _hdb:
+                                    _h_uid = "HYPO-" + hashlib.sha1(f"{_now_c1.isoformat()}|{_rescue_g}".encode()).hexdigest()[:10]
+                                    process_decoded_envelope(
+                                        _hdb,
+                                        None,
+                                        {
+                                            "envelope_type": "metabolic_event",
+                                            "payload": {
+                                                "event_uid": _h_uid,
+                                                "tenant_id": active_tenant,
+                                                "timestamp": _now_c1.isoformat(),
+                                                "event_type": "MEAL",
+                                                "carbs_g": float(_rescue_g),
+                                                "glycemic_index_class": "HIGH_GI",
+                                                "notes": f"Hypo Rescue Fast Carbs ({_rescue_g}g) — Console 1 Advisor",
+                                            },
+                                        },
+                                    )
+                                st.session_state.pop("_sb_stgnn_bolus_ctx", None)
+                                st.rerun()
+
+                # 2) STUBBORN HIGH INTER-MEAL CORRECTION (Gated: no pending split, 90m+ since last NovoRapid, not falling)
+                elif (
+                    not _pending_splits
+                    and _cg_d >= 10.5
+                    and (_p60_d is None or float(_p60_d) >= 9.5)
+                    and _roc_d > -0.05
+                    and _mins_since_novo >= 90.0
+                ):
+                    _anchor_hi = float(_p60_d) if _p60_d is not None else _cg_d
+                    _hi_lbl = f"STGNN 60m {_anchor_hi:.1f}" if _p60_d is not None else f"Live {_cg_d:.1f}"
+                    _raw_hi_u = ((_anchor_hi - _tgt_d) / max(0.2, _isf_d)) - _unbacked_iob_d
+                    _corr_hi_u = float(round(max(0.0, min(3.0, _raw_hi_u)) / _step_d) * _step_d)
+                    if _corr_hi_u >= _step_d:
+                        _c_hib, _c_hibtn = st.columns([4.8, 1.4])
+                        with _c_hib:
+                            st.markdown(
+                                f'<div style="padding:10px 14px;border-radius:10px;margin:4px 0 10px 0;'
+                                f'background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.45);'
+                                f'border-left:4px solid #f59e0b;color:#fef3c7;font-size:0.88rem;">'
+                                f'<strong>📈 Stubborn High Advisor — Suggested Correction: {_corr_hi_u:g} U</strong><br/>'
+                                f'<span style="color:#fde68a;">{_hi_lbl} mmol/L (now {_cg_d:.1f}) · '
+                                f'Last NovoRapid {int(round(_mins_since_novo))}m ago · Unbacked IOB {_unbacked_iob_d:.1f} U · Cap 3.0 U</span>'
+                                f'</div>',
+                                unsafe_allow_html=True,
+                            )
+                        with _c_hibtn:
+                            if st.button(f"💉 Log {_corr_hi_u:g} U", key="c1_log_stubborn_hi", type="primary", use_container_width=True):
+                                with SessionLocal() as _cdb:
+                                    _c_uid = "CORR-" + hashlib.sha1(f"{_now_c1.isoformat()}|{_corr_hi_u}".encode()).hexdigest()[:10]
+                                    process_decoded_envelope(
+                                        _cdb,
+                                        None,
+                                        {
+                                            "envelope_type": "metabolic_event",
+                                            "payload": {
+                                                "event_uid": _c_uid,
+                                                "tenant_id": active_tenant,
+                                                "timestamp": _now_c1.isoformat(),
+                                                "event_type": "INSULIN_LOG",
+                                                "insulin_brand": "NOVORAPID",
+                                                "insulin_kind": "RAPID",
+                                                "insulin_units": float(_corr_hi_u),
+                                                "notes": f"Stubborn High Correction ({_corr_hi_u:g}U) — Console 1 Advisor",
+                                            },
+                                        },
+                                    )
+                                st.session_state.pop("_sb_stgnn_bolus_ctx", None)
+                                st.rerun()
+            except Exception as _dyn_err:
+                st.caption(f"⚠️ Dynamic Console 1 Advisor notice: `{_dyn_err}`")
             metrics = compute_glycemic_summary_metrics(cgm_df["glucose_mmol"])
             snap8 = load_latest_nodes(active_tenant)
             with SessionLocal() as db:
