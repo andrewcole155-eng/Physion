@@ -305,7 +305,7 @@ def _render_public_readonly_view() -> None:
                     cgm_df_override=cgm_df,
                     persist_snapshot=False,
                 )
-            render_insulin_sensitivity_overview_card(_p_isee_res)
+            st.session_state["_c1_isee_result"] = _p_isee_res
         except Exception:
             pass
 

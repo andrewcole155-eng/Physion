@@ -1796,9 +1796,9 @@ def _render_active_workspace() -> None:
                         cgm_df_override=cgm_df,
                         persist_snapshot=True,
                     )
-                render_insulin_sensitivity_overview_card(_isee_res)
+                st.session_state["_c1_isee_result"] = _isee_res
             except Exception as _isee_err:
-                st.caption(f'ℹ️ Insulin sensitivity digital-twin notice: `{_isee_err}`')
+                st.session_state["_c1_isee_result"] = None
 
             render_human_centred_console1(
                 latest_row=latest,

@@ -2014,6 +2014,17 @@ def _render_health_snapshot_overview(
     exp_clean = _html.escape(interp.action_explanation.strip())
     nxt_clean = _html.escape(interp.next_check_guidance.strip())
 
+    _isee_obj = st.session_state.get("_c1_isee_result")
+    try:
+        from app.dashboard.human_sensitivity_panel import (
+            build_snapshot_section6_html as _build_sec6,
+            render_sensitivity_details_expander as _render_isee_exp,
+        )
+        _sec6_html = _build_sec6(_isee_obj)
+    except Exception:
+        _sec6_html = ""
+        _render_isee_exp = None
+
     _snap_html = (
         f"""<div class="hc-snapshot-card" role="region" aria-label="Your health snapshot">
 <div class="hc-snap-title">Your health snapshot</div>
@@ -2093,9 +2104,11 @@ def _render_health_snapshot_overview(
 <div class="hc-snap-body" style="font-weight:600; color:#f0f6fc;">Next check: {nxt_clean}</div>
 <div class="hc-snap-footnote">Observational companion using live sensor &amp; wearable telemetry — never for insulin or carb dosing decisions.</div>
 </div>
-</div>"""
+{_sec6_html}</div>"""
     )
     st.markdown(_snap_html, unsafe_allow_html=True)
+    if _isee_obj is not None and _render_isee_exp is not None:
+        _render_isee_exp(_isee_obj)
 
 
 def render_human_centred_console1(
