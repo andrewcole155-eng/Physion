@@ -1639,7 +1639,7 @@ def _render_active_workspace() -> None:
                 _bcfg_d = st.session_state.get("physion_bolus_cfg") or {}
                 _hr_d = datetime.now(ZoneInfo("Australia/Brisbane")).hour
                 _icr_d = float(_bcfg_d.get("morning_icr" if 5 <= _hr_d < 11 else "day_icr", 10.0))
-                _isf_d = float(_bcfg_d.get("morning_isf" if 5 <= _hr_d < 11 else "day_isf", 2.0)) * _polar_isf_mod
+                _isf_d = float(_bcfg_d.get("morning_isf" if 5 <= _hr_d < 11 else "day_isf", 2.0))
                 _tgt_d = float(_bcfg_d.get("morning_target" if 5 <= _hr_d < 11 else "day_target", 6.0))
                 _step_d = 0.5 if float(_bcfg_d.get("pen_step", 1.0)) <= 0.5 else 1.0
                 _unbacked_iob_d = max(0.0, float(_iob_d) - (_cob_d / max(1.0, _icr_d)))
@@ -1777,6 +1777,28 @@ def _render_active_workspace() -> None:
             novo_iob = snap8["NODE-04"]["novorapid_iob_u"] or 0.0
             toujeo_r = snap8["NODE-05"]["toujeo_basal_u_hr"] or 0.0
             levemir_r = snap8["NODE-06"]["levemir_basal_u_hr"] or 0.0
+
+            # --- ISEE: Observational Digital-Twin Insulin Sensitivity Overview Card ---
+            try:
+                from app.ml.insulin_sensitivity import InsulinSensitivityEngine as _C1ISEE
+                from app.dashboard.human_sensitivity_panel import render_insulin_sensitivity_overview_card
+                _bcfg_isee = st.session_state.get('physion_bolus_cfg') or {}
+                _isee_eng = _C1ISEE(
+                    morning_isf=float(_bcfg_isee.get('morning_isf', 1.8)),
+                    day_isf=float(_bcfg_isee.get('day_isf', 1.8)),
+                    morning_icr=float(_bcfg_isee.get('morning_icr', 10.0)),
+                    day_icr=float(_bcfg_isee.get('day_icr', 10.0)),
+                )
+                with SessionLocal() as _isee_db:
+                    _isee_res = _isee_eng.evaluate(
+                        db=_isee_db,
+                        tenant_id=active_tenant,
+                        cgm_df_override=cgm_df,
+                        persist_snapshot=True,
+                    )
+                render_insulin_sensitivity_overview_card(_isee_res)
+            except Exception as _isee_err:
+                st.caption(f'ℹ️ Insulin sensitivity digital-twin notice: `{_isee_err}`')
 
             render_human_centred_console1(
                 latest_row=latest,

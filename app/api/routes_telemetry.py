@@ -145,6 +145,19 @@ async def get_physion_gnn_forecast_and_correlation(
     }
 
 
+@router.get("/physion/insulin-sensitivity")
+def get_physion_insulin_sensitivity(
+    db: Session = Depends(get_db),
+    tenant_id: str = Depends(get_current_tenant),
+):
+    """Returns three-tier observational insulin sensitivity state and confidence metrics."""
+    from app.ml.insulin_sensitivity import InsulinSensitivityEngine
+
+    isee = InsulinSensitivityEngine()
+    result = isee.evaluate(db=db, tenant_id=tenant_id, persist_snapshot=True)
+    return result.to_dict()
+
+
 @router.get("/metabolic-events")
 async def list_metabolic_events(
     limit: int = Query(default=100, ge=1, le=1000),
